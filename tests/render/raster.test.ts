@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { runCacheKey } from '../../src/render/raster';
+import { appendedFrom, opTokens, opsBounds, runCacheKey } from '../../src/render/raster';
 import { splitRuns } from '../../src/model/runs';
 import { IDENTITY, type BoilSetting, type FillItem, type Item, type Mat2D, type StrokeItem } from '../../src/model/types';
 
@@ -31,5 +31,44 @@ describe('runCacheKey', () => {
     const f: FillItem = { id: 'F', transform: IDENTITY, kind: 'fill', color: '#000', opacity: 1, mask: 'm', x: 0, y: 0, w: 1, h: 1, boil: b };
     const loaded = { get: () => ({}) as ImageBitmap };
     expect(key([f])).not.toBe(key([f], loaded));
+  });
+});
+
+describe('appendedFrom (append-only update detection)', () => {
+  test('a strict prefix gives the index of the first new op', () => {
+    expect(appendedFrom(['1', '2'], ['1', '2', '3', '4'])).toBe(2);
+  });
+  test('same ops (nothing appended) is not an append', () => expect(appendedFrom(['1', '2'], ['1', '2'])).toBe(-1));
+  test('a changed or reordered op is not an append', () => {
+    expect(appendedFrom(['1', '2'], ['1', '9', '3'])).toBe(-1);
+    expect(appendedFrom(['1', '2'], ['2', '1', '3'])).toBe(-1);
+  });
+  test('removed ops (undo) are not an append', () => expect(appendedFrom(['1', '2', '3'], ['1', '2'])).toBe(-1));
+  test('an empty previous raster is not reused', () => expect(appendedFrom([], ['1'])).toBe(-1));
+  test('tokens follow object identity: a stroke appended to a run extends its tokens', () => {
+    const a = s('A'), bb = s('B');
+    const t1 = opTokens(splitRuns([a])[0], none), t2 = opTokens(splitRuns([a, bb])[0], none);
+    expect(appendedFrom(t1, t2)).toBe(1);
+    // an eraser after the run is appended to it too
+    const er: Item = { id: 'E', kind: 'erase', size: 10, points: [5, 5], transform: IDENTITY };
+    expect(appendedFrom(t2, opTokens(splitRuns([a, bb, er])[0], none))).toBe(2);
+    // an edited (new object) first stroke is not an append
+    expect(appendedFrom(t2, opTokens(splitRuns([{ ...a }, bb, s('C')])[0], none))).toBe(-1);
+  });
+});
+
+describe('opsBounds', () => {
+  test('stroke bounds include half the brush plus slop, clamped to the canvas', () => {
+    const st: StrokeItem = { ...s('A'), size: 10, points: [20, 30, 40, 30] };
+    expect(opsBounds([st], 100, 100)).toEqual([13, 23, 47, 37]);
+    expect(opsBounds([{ ...st, points: [0, 0] }], 100, 100)).toEqual([0, 0, 7, 7]);
+  });
+  test('erase ops count (they change pixels too)', () => {
+    const er: Item = { id: 'E', kind: 'erase', size: 6, points: [50, 50], transform: IDENTITY };
+    expect(opsBounds([er], 100, 100)).toEqual([45, 45, 55, 55]);
+  });
+  test('nothing on the canvas gives null', () => {
+    expect(opsBounds([], 100, 100)).toBeNull();
+    expect(opsBounds([{ ...s('A'), points: [500, 500] }], 100, 100)).toBeNull();
   });
 });

@@ -201,13 +201,19 @@ function drawMarker(ctx: Ctx, pts: number[], color: string, size: number, opacit
   });
 }
 
-function drawCrayon(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number): void {
-  const rnd = mulberry32(seed);
-  const side = Math.max(2, Math.ceil(size) + 2);
+const CRAYON_VARIANTS = 4;
+const CRAYON_CACHE_MAX = 16;
+/** Tinted crayon stamp variants by color and size, most recently used last (a small LRU). */
+const crayonCache = new Map<string, OffscreenCanvas[]>();
+
+/** A few tinted stamp variants (different wax texture offsets) for this color and size, cached. */
+function crayonVariants(color: string, size: number, side: number): OffscreenCanvas[] {
+  const key = `${color}|${size}`;
+  const hit = crayonCache.get(key);
+  if (hit) { crayonCache.delete(key); crayonCache.set(key, hit); return hit; }
   const wax = getWax();
-  // A few tinted stamp variants (different texture offsets), picked per stamp.
   const variants: OffscreenCanvas[] = [];
-  for (let v = 0; v < 4; v++) {
+  for (let v = 0; v < CRAYON_VARIANTS; v++) {
     const c = new OffscreenCanvas(side, side);
     const g = c.getContext('2d')!;
     g.fillStyle = color;
@@ -216,13 +222,24 @@ function drawCrayon(ctx: Ctx, pts: number[], color: string, size: number, opacit
     g.fill();
     const pat = g.createPattern(wax, 'repeat');
     if (pat) {
-      pat.setTransform(new DOMMatrix().translate(Math.floor(rnd() * TILE), Math.floor(rnd() * TILE)));
+      pat.setTransform(new DOMMatrix().translate((v * 23 + 5) % TILE, (v * 41 + 11) % TILE));
       g.globalCompositeOperation = 'destination-in';
       g.fillStyle = pat;
       g.fillRect(0, 0, side, side);
     }
     variants.push(c);
   }
+  crayonCache.set(key, variants);
+  if (crayonCache.size > CRAYON_CACHE_MAX) crayonCache.delete(crayonCache.keys().next().value!);
+  return variants;
+}
+
+function drawCrayon(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number): void {
+  const rnd = mulberry32(seed);
+  const side = Math.max(2, Math.ceil(size) + 2);
+  const variants = crayonVariants(color, size, side);
+  // The variants used to take their texture offsets from this stream: skip those draws so each stroke keeps its stamp order.
+  for (let i = 0; i < CRAYON_VARIANTS * 2; i++) rnd();
   ctx.globalAlpha = opacity;
   const step = Math.max(size * 0.25, 0.5);
   walk(pts, step, (x, y) => {
