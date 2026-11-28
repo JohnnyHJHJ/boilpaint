@@ -77,6 +77,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let dpr = window.devicePixelRatio || 1;
   let dirty = true, overlayDirty = true, lastBf = -1, raf = 0, closed = false, filling = false, dismissPress = false;
   let exporting = false; // the export dialog is open: the project must not change under it
+  let glLost = false; // the GL context is gone (Android drops it in the background) until 'webglcontextrestored'
 
   // ---------- DOM ----------
   const shell = el('div', 'bp-editor');
@@ -129,8 +130,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     let q = p;
     if (hiddenIds && hiddenIds.length) q = removeItems(q, p.activeLayerId, hiddenIds);
     if (imagePreview) q = updateLayer(q, imagePreview.layerId, { transform: mul(imagePreview.m, (getLayer(p, imagePreview.layerId) as { transform: Mat2D }).transform) });
-    compositor.setProject(q, deps.assets);
     dirty = true;
+    // While exporting the editor's rasters are released (the export needs the memory); closing the dialog rebuilds them.
+    if (exporting || glLost) return;
+    compositor.setProject(q, deps.assets);
   }
   // No WebGL2 (or the canvas is over this GPU's limit): undo what was set up and let the caller recover.
   let compositor!: Compositor;
@@ -143,6 +146,26 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     shell.remove();
     throw e;
   }
+
+  // Android drops GL contexts of backgrounded apps. Keep the drawing: wait for the restore, then rebuild everything.
+  const onContextLost = (e: Event) => {
+    if (closed) return;
+    e.preventDefault(); // without this the context is never restored
+    glLost = true;
+  };
+  const onContextRestored = () => {
+    if (closed) return;
+    try {
+      compositor = new Compositor(glCanvas);
+      glLost = false;
+      pushGL();
+    } catch (err) {
+      console.error('GL restore failed', err);
+      say("Graphics stopped — go back and reopen the drawing");
+    }
+  };
+  glCanvas.addEventListener('webglcontextlost', onContextLost);
+  glCanvas.addEventListener('webglcontextrestored', onContextRestored);
 
   const sel: SelectionOverlay = new SelectionOverlay({
     view: () => view,
@@ -430,7 +453,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     popover.close();
     endSelection(true); // a pending move is part of what gets exported
     exporting = true;
-    openExportDialog(p, deps.assets, () => { exporting = false; });
+    // Give the export the memory: the editor's run rasters, textures and composites are freed while the dialog is open
+    // (the canvas keeps showing its last frame) and rebuilt when it closes.
+    if (!glLost) compositor.suspend();
+    openExportDialog(p, deps.assets, () => { exporting = false; pushGL(); });
   });
 
   const onKey = (e: KeyboardEvent) => {
@@ -564,7 +590,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   }
 
   function pickAt(x: number, y: number): void {
-    if (x < 0 || y < 0 || x >= p.width || y >= p.height) return;
+    if (x < 0 || y < 0 || x >= p.width || y >= p.height || glLost) return;
     const [r, g, b, a] = compositor.readPixel(x, y);
     palette.setColor(a === 0 ? p.background : rgbToHex(r, g, b));
   }
@@ -725,7 +751,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   const tick = (now: number) => {
     if (closed) return;
     const bf = boilFrameAt(Math.floor((now * 24) / 1000), p.timing);
-    if (dirty || bf !== lastBf) {
+    if (glLost || exporting) {
+      // nothing to draw with (lost), or nothing to draw (suspended for the export): the canvas keeps its last frame
+    } else if (dirty || bf !== lastBf) {
       compositor.render(bf, view);
       lastBf = bf;
       dirty = false;
@@ -747,7 +775,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       stage.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKey);
       popover.dispose();
-      compositor.dispose();
+      glCanvas.removeEventListener('webglcontextlost', onContextLost);
+      glCanvas.removeEventListener('webglcontextrestored', onContextRestored);
+      if (!glLost) compositor.dispose();
       shell.remove();
     },
   };

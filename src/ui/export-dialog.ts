@@ -1,9 +1,9 @@
-import { canExportMp4, exportMp4, exportPng, planExport } from '../export/mp4';
+import { ContextLostError, canExportMp4, exportMp4, exportPng, planExport } from '../export/mp4';
 import { loopVideoFrames } from '../model/timing';
 import type { Project } from '../model/types';
 import type { AssetCache } from '../render/brushes';
 import { button, modal } from './projects';
-import { saveOrShare } from './share';
+import { canShareFile, downloadBlob, saveOrShare } from './share';
 import { el } from './tools';
 
 /** Exports longer than this get the lower-quality note. */
@@ -17,6 +17,8 @@ const safeName = (name: string) => name.replace(/[\\/:*?"<>|]+/g, '_').trim() ||
 
 /**
  * The export sheet: a length in seconds, MP4 (with progress and Cancel) and PNG.
+ * A finished file waits behind "Share" / "Save to device" buttons: the share sheet needs a fresh tap (transient
+ * activation), which a long export has long used up.
  * Modal, so the editor can't be drawn on while it is open; it can't be dismissed mid-export except by Cancel.
  * `onClose` runs when the dialog closes (however it closes).
  */
@@ -52,6 +54,24 @@ export function openExportDialog(p: Project, assets: AssetCache, onClose?: () =>
   prog.hidden = true;
   box.append(prog, err);
 
+  // The finished file: saved or shared from its own tap.
+  const ready = el('div', 'bp-export-ready');
+  ready.hidden = true;
+  const readyText = el('span', 'bp-export-ready-text');
+  const shareBtn = button('Share', 'primary', () => void deliver('share'));
+  const saveBtn = button('Save to device', '', () => void deliver('save'));
+  ready.append(readyText, saveBtn, shareBtn);
+  box.append(ready);
+  let result: { blob: Blob; filename: string } | null = null;
+  let delivering = false;
+  const showReady = (blob: Blob, filename: string, what: string) => {
+    result = { blob, filename };
+    readyText.textContent = `${what} is ready`;
+    shareBtn.hidden = !canShareFile(blob, filename);
+    ready.hidden = false;
+  };
+  const clearReady = () => { result = null; ready.hidden = true; };
+
   const seconds = () => {
     const v = parseFloat(lenIn.value);
     return Number.isFinite(v) && v > 0 ? Math.min(MAX_EXPORT_S, v) : 6;
@@ -69,8 +89,8 @@ export function openExportDialog(p: Project, assets: AssetCache, onClose?: () =>
   const showError = (msg: string) => { err.textContent = msg; err.hidden = false; };
 
   const actions = el('div', 'bp-actions');
-  const close = modal(box, () => !busy && !pngBusy, onClose);
-  const closeBtn = button('Close', '', () => { if (!busy && !pngBusy) close(); });
+  const close = modal(box, () => !busy && !pngBusy && !delivering, onClose);
+  const closeBtn = button('Close', '', () => { if (!busy && !pngBusy && !delivering) close(); });
   const cancelBtn = button('Cancel', 'danger', () => busy?.abort());
   cancelBtn.hidden = true;
   const pngBtn = button('PNG', '', () => void doPng());
@@ -90,20 +110,33 @@ export function openExportDialog(p: Project, assets: AssetCache, onClose?: () =>
     else { noMp4.hidden = false; mp4Btn.hidden = true; }
   });
 
-  async function deliver(blob: Blob, filename: string): Promise<void> {
+  /** Runs straight from the Share / Save tap. Closes once the file is shared or the download started; a cancelled sheet stays. */
+  async function deliver(how: 'share' | 'save'): Promise<void> {
+    const r = result;
+    if (!r || delivering) return;
+    err.hidden = true;
+    delivering = true;
+    shareBtn.disabled = saveBtn.disabled = true;
     try {
-      if (await saveOrShare(blob, filename)) close();
+      if (how === 'save') { downloadBlob(r.blob, r.filename); close(); }
+      else if (await saveOrShare(r.blob, r.filename)) close();
     } catch (e) {
       console.error('save failed', e);
       showError("Couldn't save the file. Try again.");
+    } finally {
+      delivering = false;
+      shareBtn.disabled = saveBtn.disabled = false;
     }
   }
+
+  const failText = (e: unknown, fallback: string) => (e instanceof ContextLostError ? 'Export failed — try again' : fallback);
 
   async function doMp4(): Promise<void> {
     if (busy || pngBusy) return;
     const s = seconds();
     lastSeconds = s;
     err.hidden = true;
+    clearReady();
     const ac = (busy = new AbortController());
     setBusy(true);
     prog.hidden = false; cancelBtn.hidden = false;
@@ -114,19 +147,20 @@ export function openExportDialog(p: Project, assets: AssetCache, onClose?: () =>
     } catch (e) {
       if ((e as DOMException)?.name !== 'AbortError') {
         console.error('mp4 export failed', e);
-        showError("The video didn't finish. Try a shorter length.");
+        showError(failText(e, "The video didn't finish. Try a shorter length."));
       }
     } finally {
       busy = null;
       setBusy(false);
       prog.hidden = true; cancelBtn.hidden = true;
     }
-    if (blob) await deliver(blob, safeName(p.name) + '.mp4');
+    if (blob) showReady(blob, safeName(p.name) + '.mp4', 'Your video');
   }
 
   async function doPng(): Promise<void> {
     if (busy || pngBusy) return;
     err.hidden = true;
+    clearReady();
     pngBusy = true;
     setBusy(true);
     let blob: Blob | null = null;
@@ -134,11 +168,11 @@ export function openExportDialog(p: Project, assets: AssetCache, onClose?: () =>
       blob = await exportPng(p, assets, 0);
     } catch (e) {
       console.error('png export failed', e);
-      showError("The picture didn't render.");
+      showError(failText(e, "The picture didn't render."));
     } finally {
       pngBusy = false;
       setBusy(false);
     }
-    if (blob) await deliver(blob, safeName(p.name) + '.png');
+    if (blob) showReady(blob, safeName(p.name) + '.png', 'Your picture');
   }
 }

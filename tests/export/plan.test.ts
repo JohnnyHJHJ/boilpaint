@@ -40,3 +40,11 @@ test('10 s bitrate is unchanged by the size cap', () => {
   expect(planExport(proj(1080, 1920), 10).bitrate).toBe(Math.round(1080 * 1920 * 24 * 0.12));
   expect(planExport(proj(4096, 4096), 10).bitrate).toBe(12e6);
 });
+
+test('frameCacheSize keeps every boil frame while they fit 128 MB, else 2', async () => {
+  const { frameCacheSize } = await import('../../src/export/mp4');
+  expect(frameCacheSize(8, 1080, 1920)).toBe(8); // 8 x 8.3 MB
+  expect(frameCacheSize(8, 4096, 4096)).toBe(2); // 8 x 64 MB
+  expect(frameCacheSize(2, 4096, 4096)).toBe(2);
+  expect(frameCacheSize(3, 4096, 2048)).toBe(3); // 3 x 32 MB = 96 MB fits
+});

@@ -312,3 +312,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 .bp-export-err { margin: 10px 0 0; color: #c0334d; font-weight: 700; font-size: 14px; }
 .bp-mbtn:disabled { opacity: 0.45; cursor: default; }
 .bp-mbtn[hidden] { display: none; }
+.bp-export-ready { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; padding: 12px; border-radius: 14px; background: #f1eff8; }
+.bp-export-ready[hidden] { display: none; }
+.bp-export-ready-text { flex: 1 1 auto; font-weight: 800; }
