@@ -370,7 +370,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => toast.classList.remove('show'), 1800);
   }
-  backBtn.addEventListener('click', () => deps.onBack());
+  backBtn.addEventListener('click', () => { endSelection(true); deps.onBack(); });
   timingBtn.addEventListener('click', () => {
     if (popover.isFor(timingBtn)) popover.close();
     else popover.open(timingBtn, timingPanel(), 'below');
@@ -516,7 +516,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     live = null;
     overlayDirty = true;
     if (!l || closed) return;
-    if (l.kind === 'seldrag') { sel.endDrag(); if (sel.isImage) sel.commit(); return; }
+    if (l.kind === 'seldrag') { sel.endDrag(); if (sel.isImage && sel.pending) { sel.commit(); syncSelect(); } return; }
     if (l.kind === 'lasso') { finishLasso(); return; }
     const layer = activeDrawingLayer();
     if (l.kind === 'pick') {
@@ -715,6 +715,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   return {
     close() {
       if (closed) return;
+      endSelection(true); // a pending move/rotate is saved before teardown
       closed = true;
       cancelAnimationFrame(raf);
       clearTimeout(toastTimer);
