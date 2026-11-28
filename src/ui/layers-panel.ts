@@ -23,8 +23,9 @@ const THUMB = 44;
 const thumbCache = new WeakMap<object, OffscreenCanvas>();
 
 function thumbnail(p: Project, l: Layer, assets: AssetCache): OffscreenCanvas | null {
-  const key: object | undefined = l.kind === 'drawing' ? l.items : assets.get(l.asset);
-  if (!key) return null;
+  // Drawing layers key on their items; image layers on the layer itself (transform and size matter, bitmaps are shared by duplicates).
+  const key: object = l.kind === 'drawing' ? l.items : l;
+  if (l.kind === 'image' && !assets.get(l.asset)) return null;
   const s = THUMB / Math.max(p.width, p.height);
   const w = Math.max(1, Math.round(p.width * s)), h = Math.max(1, Math.round(p.height * s));
   const hit = thumbCache.get(key);
@@ -36,7 +37,7 @@ function thumbnail(p: Project, l: Layer, assets: AssetCache): OffscreenCanvas | 
   } else {
     const [a, b, cc, d, e, f] = l.transform;
     g.setTransform(a * s, b * s, cc * s, d * s, e * s, f * s);
-    g.drawImage(key as ImageBitmap, 0, 0, l.w, l.h);
+    g.drawImage(assets.get(l.asset)!, 0, 0, l.w, l.h);
   }
   thumbCache.set(key, c);
   return c;
@@ -72,7 +73,7 @@ export function openLayersPanel(anchor: HTMLElement, ctx: LayersCtx): () => void
   const extra = el('div', 'bp-lay-extra');
   const actions = el('div', 'bp-lay-actions');
   box.append(list, extra, actions);
-  let confirmDelete = false;
+  let confirmDelete: string | null = null;
   let renaming: string | null = null;
 
   const edit = (fn: (p: Project) => Project) => { ctx.commit(fn(ctx.project())); render(); };
@@ -142,7 +143,7 @@ export function openLayersPanel(anchor: HTMLElement, ctx: LayersCtx): () => void
     row.append(handle, thumb, mid, eye);
     row.addEventListener('click', () => {
       if (l.id === ctx.project().activeLayerId) return;
-      confirmDelete = false;
+      confirmDelete = null;
       ctx.activate(l.id);
       render();
     });
@@ -154,25 +155,41 @@ export function openLayersPanel(anchor: HTMLElement, ctx: LayersCtx): () => void
     e.stopPropagation();
     const handle = e.currentTarget as HTMLElement;
     const els = [...list.querySelectorAll<HTMLElement>('.bp-lay-row')];
-    const rects = els.map((r) => r.getBoundingClientRect());
+    // Row positions in list-content coordinates, so scrolling mid-drag keeps them valid.
+    const lt = list.getBoundingClientRect().top - list.scrollTop;
+    const tops = els.map((r) => r.getBoundingClientRect().top - lt);
+    const hs = els.map((r) => r.getBoundingClientRect().height);
     const from = els.indexOf(row);
-    const y0 = e.clientY;
-    let to = from;
+    const y0 = e.clientY, scroll0 = list.scrollTop;
+    let clientY = e.clientY, to = from, raf = 0;
     handle.setPointerCapture(e.pointerId);
     row.classList.add('dragging');
-    const move = (ev: PointerEvent) => {
-      const dy = ev.clientY - y0;
+    const update = () => {
+      const dy = clientY - y0 + (list.scrollTop - scroll0);
       row.style.transform = `translateY(${dy}px)`;
-      const mid = rects[from].top + rects[from].height / 2 + dy;
-      to = rects.findIndex((r) => mid < r.bottom);
-      if (to < 0) to = rects.length - 1;
+      const mid = tops[from] + hs[from] / 2 + dy;
+      to = tops.findIndex((t, i) => mid < t + hs[i]);
+      if (to < 0) to = els.length - 1;
       els.forEach((r, i) => {
         if (r === row) return;
-        const shift = from < to && i > from && i <= to ? -rects[from].height : from > to && i >= to && i < from ? rects[from].height : 0;
+        const shift = from < to && i > from && i <= to ? -hs[from] : from > to && i >= to && i < from ? hs[from] : 0;
         r.style.transform = shift ? `translateY(${shift}px)` : '';
       });
     };
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(100, now - last);
+      last = now;
+      const r = list.getBoundingClientRect(), edge = 36;
+      const v = clientY < r.top + edge ? -(r.top + edge - clientY) : clientY > r.bottom - edge ? clientY - (r.bottom - edge) : 0;
+      // Time-based (about 10px per frame at 60fps at most) so slow frames don't stall the scroll.
+      if (v) { list.scrollTop += (Math.max(-14, Math.min(14, v / 3)) * 60 * dt) / 1000; update(); }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    const move = (ev: PointerEvent) => { clientY = ev.clientY; update(); };
     const end = (ev: PointerEvent) => {
+      cancelAnimationFrame(raf);
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', end);
       handle.removeEventListener('pointercancel', end);
@@ -204,11 +221,11 @@ export function openLayersPanel(anchor: HTMLElement, ctx: LayersCtx): () => void
   function renderActions(p: Project): void {
     actions.replaceChildren();
     const l = getLayer(p, p.activeLayerId);
-    if (confirmDelete && l) {
+    if (confirmDelete && l && confirmDelete === l.id) {
       actions.appendChild(el('span', 'bp-lay-ask', 'Delete layer?'));
       const yes = button('Yes, delete', 'Yes', 'bp-lay-btn danger'), no = button('Keep it', 'No');
-      yes.addEventListener('click', () => { confirmDelete = false; edit((q) => removeLayer(q, l.id)); });
-      no.addEventListener('click', () => { confirmDelete = false; render(); });
+      yes.addEventListener('click', () => { confirmDelete = null; edit((q) => removeLayer(q, l.id)); });
+      no.addEventListener('click', () => { confirmDelete = null; render(); });
       actions.append(yes, no);
       return;
     }
@@ -227,7 +244,7 @@ export function openLayersPanel(anchor: HTMLElement, ctx: LayersCtx): () => void
     del.disabled = p.layers.length <= 1;
     del.addEventListener('click', () => {
       if (!l) return;
-      if (hasContent(l)) { confirmDelete = true; render(); } else edit((q) => removeLayer(q, l.id));
+      if (hasContent(l)) { confirmDelete = l.id; render(); } else edit((q) => removeLayer(q, l.id));
     });
     actions.append(add, dup, merge, del);
   }

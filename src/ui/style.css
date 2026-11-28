@@ -180,8 +180,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 }
 
 /* ---- layers panel ---- */
-.bp-layers { width: 320px; max-height: min(72vh, 600px); overflow-y: auto; }
-.bp-lay-list { display: flex; flex-direction: column; gap: 6px; }
+.bp-layers { width: 320px; }
+.bp-lay-list { display: flex; flex-direction: column; gap: 6px; max-height: min(40vh, 300px); overflow-y: auto; position: relative; }
 .bp-lay-row {
   display: grid; grid-template-columns: 22px 44px 1fr auto; align-items: center; gap: 8px; padding: 6px 8px 6px 4px;
   border-radius: 12px; background: #f6f5fb; cursor: pointer; position: relative;
