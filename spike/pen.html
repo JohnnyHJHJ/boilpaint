@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<title>Boilpaint S Pen spike</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: monospace; background: #fff; }
+  #pad { position: fixed; inset: 0; touch-action: none; user-select: none; -webkit-user-select: none; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  #big { position: fixed; top: 8px; right: 12px; font-size: 64px; font-weight: bold; color: #06c; pointer-events: none; text-align: right; }
+  #log { position: fixed; left: 0; bottom: 0; right: 0; height: 38%; margin: 0; padding: 6px; overflow: hidden; font-size: 12px; line-height: 1.25; background: rgba(255,255,255,.85); pointer-events: none; white-space: pre; }
+  #clear { position: fixed; top: 8px; left: 8px; font-size: 18px; padding: 8px 14px; z-index: 5; }
+</style>
+</head>
+<body>
+<div id="pad"><canvas id="c"></canvas></div>
+<button id="clear">Clear</button>
+<div id="big">buttons: -</div>
+<pre id="log"></pre>
+<script>
+(function () {
+  var pad = document.getElementById('pad');
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d');
+  var big = document.getElementById('big');
+  var log = document.getElementById('log');
+  var lines = [];
+  var last = {};
+  var dpr = window.devicePixelRatio || 1;
+
+  function resize() {
+    canvas.width = innerWidth * dpr;
+    canvas.height = innerHeight * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resize();
+  addEventListener('resize', resize);
+  document.getElementById('clear').addEventListener('click', function () {
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+  });
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  function emit(e, tag) {
+    var co = (e.getCoalescedEvents ? e.getCoalescedEvents().length : 0);
+    var hover = (e.type === 'pointermove' && e.buttons === 0) ? ' HOVER' : '';
+    var s = tag + e.type + hover + ' ' + e.pointerType + ' id=' + e.pointerId +
+      ' button=' + e.button + ' buttons=' + e.buttons +
+      ' w=' + e.width.toFixed(1) + ' h=' + e.height.toFixed(1) +
+      ' p=' + e.pressure.toFixed(2) + ' co=' + co;
+    lines.push(s);
+    if (lines.length > 30) lines.shift();
+    log.textContent = lines.join('\n');
+    if (e.type !== 'pointerrawupdate') big.textContent = 'buttons: ' + e.buttons + ' (' + e.pointerType + ', button ' + e.button + ')';
+  }
+
+  function draw(e) {
+    var color = e.pointerType === 'pen' ? '#000' : e.pointerType === 'touch' ? '#d00' : '#06c';
+    var l = last[e.pointerId];
+    if (l) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = e.pointerType === 'pen' ? 1 + e.pressure * 6 : 2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(l.x, l.y);
+      ctx.lineTo(e.clientX, e.clientY);
+      ctx.stroke();
+    }
+    last[e.pointerId] = { x: e.clientX, y: e.clientY };
+  }
+
+  pad.addEventListener('pointerdown', function (e) {
+    last[e.pointerId] = { x: e.clientX, y: e.clientY };
+    try { pad.setPointerCapture(e.pointerId); } catch (_) {}
+    emit(e, '');
+  });
+  pad.addEventListener('pointermove', function (e) {
+    // hover (buttons 0) is logged but not drawn
+    if (e.buttons !== 0) draw(e);
+    emit(e, '');
+  });
+  function end(e) { delete last[e.pointerId]; emit(e, ''); }
+  pad.addEventListener('pointerup', end);
+  pad.addEventListener('pointercancel', end);
+  pad.addEventListener('pointerrawupdate', function (e) { emit(e, 'RAW '); });
+})();
+</script>
+</body>
+</html>
