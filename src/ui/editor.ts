@@ -17,6 +17,7 @@ import { importImage } from './import-image';
 import { MAX_LAYERS, openLayersPanel } from './layers-panel';
 import { buildPalette, rgbToHex } from './palette-panel';
 import { LiveStroke } from './live-stroke';
+import { openExportDialog } from './export-dialog';
 import { Popover } from './popover';
 import { SelectionOverlay } from './selection';
 import {
@@ -414,7 +415,11 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (p.layers.length >= MAX_LAYERS) { say(`Layer limit reached (${MAX_LAYERS})`); return; }
     fileInput.click();
   });
-  exportBtn.addEventListener('click', () => say('Export is coming soon'));
+  exportBtn.addEventListener('click', () => {
+    popover.close();
+    endSelection(true); // a pending move is part of what gets exported
+    openExportDialog(p, deps.assets);
+  });
 
   const onKey = (e: KeyboardEvent) => {
     if (!(e.ctrlKey || e.metaKey) || (e.target as HTMLElement)?.tagName === 'INPUT') return;

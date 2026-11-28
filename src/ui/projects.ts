@@ -17,15 +17,15 @@ export interface ProjectsDeps {
 const BACKGROUNDS = ['#ffffff', '#fff6dc', '#ffe3ec', '#dff3ff', '#e5f7e1', '#2b2840'];
 export const fileName = (name: string) => (name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'drawing') + '.boil';
 
-/** A small modal over the screen; returns a close function. */
-export function modal(content: HTMLElement): () => void {
+/** A small modal over the screen; returns a close function. Backdrop/Escape close it unless `canDismiss` says no. */
+export function modal(content: HTMLElement, canDismiss: () => boolean = () => true): () => void {
   const back = el('div', 'bp-modal-back');
   const box = el('div', 'bp-modal');
   box.appendChild(content);
   back.appendChild(box);
   const close = () => { back.remove(); document.removeEventListener('keydown', onKey); };
-  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-  back.addEventListener('pointerdown', (e) => { if (e.target === back) close(); });
+  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && canDismiss()) close(); };
+  back.addEventListener('pointerdown', (e) => { if (e.target === back && canDismiss()) close(); });
   document.addEventListener('keydown', onKey);
   document.body.appendChild(back);
   return close;

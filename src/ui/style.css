@@ -301,3 +301,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 }
 .bp-savebanner[hidden] { display: none; }
 .bp-savebanner button { border: 0; border-radius: 999px; background: var(--bp-ink); color: #fff; font: inherit; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
+
+.bp-export .bp-export-will { margin-top: 12px; font-weight: 700; color: var(--bp-ink); font-variant-numeric: tabular-nums; }
+.bp-export .bp-notice { margin: 10px 0 0; }
+.bp-export-prog { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+.bp-export-prog[hidden], .bp-export-err[hidden], .bp-export .bp-notice[hidden] { display: none; }
+.bp-progress { flex: 1; height: 14px; accent-color: var(--bp-accent); }
+.bp-export-pct { font-weight: 800; font-variant-numeric: tabular-nums; min-width: 3.5em; text-align: right; }
+.bp-export-err { margin: 10px 0 0; color: #c0334d; font-weight: 700; font-size: 14px; }
+.bp-mbtn:disabled { opacity: 0.45; cursor: default; }
+.bp-mbtn[hidden] { display: none; }

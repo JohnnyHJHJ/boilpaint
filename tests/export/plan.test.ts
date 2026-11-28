@@ -1,0 +1,29 @@
+import { expect, test } from 'vitest';
+import { planExport } from '../../src/export/mp4';
+import { createProject } from '../../src/model/project';
+
+const proj = (width: number, height: number) => createProject({ name: 'T', width, height, background: '#ffffff' });
+
+test('planExport rounds 10 s to 10.125 s for default timing', () => {
+  const plan = planExport(proj(1080, 1920), 10);
+  expect(plan.frames).toBe(243);
+  expect(plan.seconds).toBe(10.125);
+});
+
+test('planExport pads 1081x1921 to 1082x1922', () => {
+  const plan = planExport(proj(1081, 1921), 3);
+  expect([plan.width, plan.height]).toEqual([1082, 1922]);
+});
+
+test('bitrate is clamped', () => {
+  expect(planExport(proj(16, 16), 6).bitrate).toBe(2e6);
+  expect(planExport(proj(4096, 4096), 6).bitrate).toBe(12e6);
+  expect(planExport(proj(1080, 1920), 6).bitrate).toBe(Math.round(1080 * 1920 * 24 * 0.12));
+  expect(Number.isInteger(planExport(proj(1081, 1921), 6).bitrate)).toBe(true); // mediabunny's Quality rejects fractional bitrates
+});
+
+test('default 6 s is 16 loops', () => {
+  const plan = planExport(proj(1080, 1920), 6);
+  expect(plan.frames).toBe(144);
+  expect(plan.seconds).toBe(6);
+});

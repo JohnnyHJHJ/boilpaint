@@ -1,0 +1,129 @@
+import { BufferTarget, CanvasSource, Mp4OutputFormat, Output, Quality, canEncodeVideo } from 'mediabunny';
+import { evenSize } from '../model/presets';
+import { boilFrameAt, roundExportLength } from '../model/timing';
+import { VIDEO_FPS, type Project } from '../model/types';
+import type { AssetCache } from '../render/brushes';
+import { Compositor } from '../render/compositor';
+
+export { saveOrShare } from '../ui/share';
+
+export interface ExportPlan { frames: number; seconds: number; width: number; height: number; bitrate: number }
+
+/** What an export of `seconds` will be: whole loops, even-sized frames, a bitrate for the size. Pure. */
+export function planExport(p: Project, seconds: number): ExportPlan {
+  const { frames, seconds: s } = roundExportLength(seconds, p.timing);
+  const [width, height] = evenSize(p.width, p.height);
+  const bitrate = Math.round(Math.min(12e6, Math.max(2e6, width * height * VIDEO_FPS * 0.12))); // encoders want whole bits/s
+  return { frames, seconds: s, width, height, bitrate };
+}
+
+/** Whether this browser can encode an H.264 MP4 of the plan's size. */
+export async function canExportMp4(plan: ExportPlan): Promise<boolean> {
+  if (typeof VideoEncoder === 'undefined') return false;
+  try {
+    return await canEncodeVideo('avc', { width: plan.width, height: plan.height, quality: new Quality({ bitrate: plan.bitrate }), frameRate: VIDEO_FPS });
+  } catch (e) {
+    console.warn('avc encoder check failed', e);
+    return false;
+  }
+}
+
+/**
+ * Hardware H.264 encoders (seen with Chrome on Windows) write a green last column when the width isn't a multiple of 8.
+ * For such widths prefer the software encoder when this browser has one; otherwise take what there is.
+ */
+async function pickAcceleration(plan: ExportPlan): Promise<'prefer-software' | 'no-preference'> {
+  if (plan.width % 8 === 0) return 'no-preference';
+  try {
+    const ok = await canEncodeVideo('avc', { width: plan.width, height: plan.height, quality: new Quality({ bitrate: plan.bitrate }), frameRate: VIDEO_FPS, hardwareAcceleration: 'prefer-software' });
+    return ok ? 'prefer-software' : 'no-preference';
+  } catch {
+    return 'no-preference';
+  }
+}
+
+const abortError = () => new DOMException('Export cancelled', 'AbortError');
+const nextTask = () => new Promise<void>((r) => setTimeout(r, 0));
+
+/** A dedicated full-size compositor (its own GL context) for the project. Dispose it when done. */
+function exportCompositor(p: Project, assets: AssetCache): { gl: OffscreenCanvas; comp: Compositor } {
+  const gl = new OffscreenCanvas(p.width, p.height); // view null renders 1:1 only at this exact buffer size
+  const comp = new Compositor(gl);
+  try { comp.setProject(p, assets); } catch (e) { comp.dispose(); throw e; } // e.g. over the GPU texture limit
+  return { gl, comp };
+}
+
+/**
+ * Encode `seconds` (rounded to whole loops) of the project as a looping H.264 MP4.
+ * Each distinct boil frame is rendered once and reused, so frame N and frame 0 of the next loop match exactly.
+ * Rejects with an AbortError when `signal` aborts.
+ */
+export async function exportMp4(p: Project, assets: AssetCache, seconds: number,
+  onProgress: (f: number) => void, signal: AbortSignal): Promise<Blob> {
+  if (signal.aborted) throw abortError();
+  const plan = planExport(p, seconds);
+  const frames = Math.max(1, Math.floor(p.timing.frames));
+  const bitmaps: (ImageBitmap | undefined)[] = new Array(frames);
+  let comp: Compositor | null = null;
+  let output: Output | null = null;
+  let started = false;
+  try {
+    const ex = exportCompositor(p, assets);
+    comp = ex.comp;
+    const frameCanvas = new OffscreenCanvas(plan.width, plan.height);
+    const ctx = frameCanvas.getContext('2d', { alpha: false })!;
+
+    const hardwareAcceleration = await pickAcceleration(plan);
+    if (signal.aborted) throw abortError();
+    output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
+    const source = new CanvasSource(frameCanvas, { codec: 'avc', quality: new Quality({ bitrate: plan.bitrate }), hardwareAcceleration });
+    output.addVideoTrack(source, { frameRate: VIDEO_FPS });
+    await output.start();
+    started = true;
+
+    let lastYield = performance.now();
+    for (let f = 0; f < plan.frames; f++) {
+      if (signal.aborted) throw abortError();
+      const bf = boilFrameAt(f, p.timing);
+      let bmp = bitmaps[bf];
+      if (!bmp) {
+        comp.render(bf, null);
+        bmp = bitmaps[bf] = ex.gl.transferToImageBitmap();
+      }
+      ctx.fillStyle = p.background;
+      ctx.fillRect(0, 0, plan.width, plan.height); // the odd-size padding row/column gets the background
+      ctx.drawImage(bmp, 0, 0);
+      await source.add(f / VIDEO_FPS, 1 / VIDEO_FPS);
+      onProgress((f + 1) / plan.frames);
+      if (performance.now() - lastYield > 30) { await nextTask(); lastYield = performance.now(); } // let the progress bar paint
+    }
+    if (signal.aborted) throw abortError();
+    await output.finalize();
+    const buf = (output.target as BufferTarget).buffer!;
+    return new Blob([buf], { type: 'video/mp4' });
+  } catch (e) {
+    if (output && started && output.state !== 'finalized' && output.state !== 'canceled') {
+      try { await output.cancel(); } catch { /* already failing */ }
+    }
+    throw signal.aborted ? abortError() : e;
+  } finally {
+    for (const b of bitmaps) b?.close();
+    comp?.dispose();
+  }
+}
+
+/** One boil frame of the project at full size as a PNG. */
+export async function exportPng(p: Project, assets: AssetCache, boilFrame = 0): Promise<Blob> {
+  const { gl, comp } = exportCompositor(p, assets);
+  try {
+    comp.render(boilFrame, null);
+    const bmp = gl.transferToImageBitmap();
+    const out = new OffscreenCanvas(p.width, p.height);
+    const ctx = out.getContext('2d')!;
+    ctx.drawImage(bmp, 0, 0);
+    bmp.close();
+    return await out.convertToBlob({ type: 'image/png' });
+  } finally {
+    comp.dispose();
+  }
+}
