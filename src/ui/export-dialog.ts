@@ -6,9 +6,10 @@ import { button, modal } from './projects';
 import { saveOrShare } from './share';
 import { el } from './tools';
 
-/** Exports longer than this get a gentle memory/size warning. */
+/** Exports longer than this get the lower-quality note. */
 export const LONG_EXPORT_S = 120;
-const MAX_EXPORT_S = 600;
+/** Only a guard against typos (an hour); any real length the owner wants fits under it. */
+export const MAX_EXPORT_S = 3600;
 
 let lastSeconds = 6; // remembered for the rest of the session
 
@@ -17,9 +18,9 @@ const safeName = (name: string) => name.replace(/[\\/:*?"<>|]+/g, '_').trim() ||
 /**
  * The export sheet: a length in seconds, MP4 (with progress and Cancel) and PNG.
  * Modal, so the editor can't be drawn on while it is open; it can't be dismissed mid-export except by Cancel.
- * `onBusy` is told when an export starts and ends.
+ * `onClose` runs when the dialog closes (however it closes).
  */
-export function openExportDialog(p: Project, assets: AssetCache, onBusy?: (busy: boolean) => void): void {
+export function openExportDialog(p: Project, assets: AssetCache, onClose?: () => void): void {
   let busy: AbortController | null = null;
   let pngBusy = false;
   let mp4Ok = false;
@@ -31,7 +32,7 @@ export function openExportDialog(p: Project, assets: AssetCache, onBusy?: (busy:
   const lenIn = el('input', 'bp-num');
   lenIn.type = 'number'; lenIn.inputMode = 'decimal'; lenIn.min = '0.1'; lenIn.max = String(MAX_EXPORT_S); lenIn.step = 'any';
   lenIn.value = String(lastSeconds);
-  lenRow.append(el('span', 'bp-row-label', 'Length'), lenIn, el('span', '', 'seconds'));
+  lenRow.append(el('span', 'bp-row-label', 'Length'), lenIn, el('span', '', `seconds (up to ${MAX_EXPORT_S})`));
   box.appendChild(lenRow);
 
   const willText = el('p', 'bp-note bp-export-will');
@@ -60,7 +61,7 @@ export function openExportDialog(p: Project, assets: AssetCache, onBusy?: (busy:
     const loops = plan.frames / loopVideoFrames(p.timing);
     willText.textContent = `Will export ${plan.seconds.toFixed(3)} s (${loops} ${loops === 1 ? 'loop' : 'loops'})`;
     warn.hidden = plan.seconds <= LONG_EXPORT_S;
-    warn.textContent = `That's a long one: about ${Math.round((plan.bitrate * plan.seconds) / 8 / 1e6)} MB, and it may take a while.`;
+    warn.textContent = 'Long videos are saved at lower quality to fit in memory.';
   };
   lenIn.addEventListener('input', update);
   update();
@@ -68,7 +69,7 @@ export function openExportDialog(p: Project, assets: AssetCache, onBusy?: (busy:
   const showError = (msg: string) => { err.textContent = msg; err.hidden = false; };
 
   const actions = el('div', 'bp-actions');
-  const close = modal(box, () => !busy && !pngBusy);
+  const close = modal(box, () => !busy && !pngBusy, onClose);
   const closeBtn = button('Close', '', () => { if (!busy && !pngBusy) close(); });
   const cancelBtn = button('Cancel', 'danger', () => busy?.abort());
   cancelBtn.hidden = true;
@@ -81,7 +82,6 @@ export function openExportDialog(p: Project, assets: AssetCache, onBusy?: (busy:
   const setBusy = (on: boolean) => {
     lenIn.disabled = pngBtn.disabled = closeBtn.disabled = on;
     mp4Btn.disabled = on || !mp4Ok;
-    onBusy?.(on);
   };
 
   void canExportMp4(planExport(p, seconds())).then((ok) => {

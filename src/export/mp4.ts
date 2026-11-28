@@ -7,13 +7,20 @@ import { Compositor } from '../render/compositor';
 
 export { saveOrShare } from '../ui/share';
 
+/** Estimated file size cap for an export (the file is built in memory). */
+export const MAX_FILE_BYTES = 300e6;
+/** Bitrate floor for very long exports, bits/s. */
+export const MIN_BITRATE = 1e6;
+
 export interface ExportPlan { frames: number; seconds: number; width: number; height: number; bitrate: number }
 
 /** What an export of `seconds` will be: whole loops, even-sized frames, a bitrate for the size. Pure. */
 export function planExport(p: Project, seconds: number): ExportPlan {
   const { frames, seconds: s } = roundExportLength(seconds, p.timing);
   const [width, height] = evenSize(p.width, p.height);
-  const bitrate = Math.round(Math.min(12e6, Math.max(2e6, width * height * VIDEO_FPS * 0.12))); // encoders want whole bits/s
+  const quality = Math.min(12e6, Math.max(2e6, width * height * VIDEO_FPS * 0.12));
+  // The whole file sits in memory (BufferTarget, then the Blob): long videos get softer instead of crashing the tab.
+  const bitrate = Math.round(Math.max(MIN_BITRATE, Math.min(quality, (MAX_FILE_BYTES * 8) / s))); // encoders want whole bits/s
   return { frames, seconds: s, width, height, bitrate };
 }
 
@@ -99,8 +106,11 @@ export async function exportMp4(p: Project, assets: AssetCache, seconds: number,
     }
     if (signal.aborted) throw abortError();
     await output.finalize();
-    const buf = (output.target as BufferTarget).buffer!;
-    return new Blob([buf], { type: 'video/mp4' });
+    const target = output.target as BufferTarget;
+    const blob = new Blob([target.buffer!], { type: 'video/mp4' });
+    target.buffer = null; // drop the encoder-side copy now so only the Blob stays alive
+    output = null;
+    return blob;
   } catch (e) {
     if (output && started && output.state !== 'finalized' && output.state !== 'canceled') {
       try { await output.cancel(); } catch { /* already failing */ }

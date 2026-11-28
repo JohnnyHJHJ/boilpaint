@@ -27,3 +27,16 @@ test('default 6 s is 16 loops', () => {
   expect(plan.frames).toBe(144);
   expect(plan.seconds).toBe(6);
 });
+
+test('long exports cap the estimated file size instead of the length', () => {
+  const plan = planExport(proj(1080, 1920), 600);
+  expect(plan.seconds).toBeCloseTo(600, 0);
+  expect(plan.bitrate).toBeLessThanOrEqual((300e6 * 8) / 600);
+  expect(plan.bitrate).toBeGreaterThanOrEqual(1e6);
+  expect(planExport(proj(1080, 1920), 3600).bitrate).toBe(1e6); // floor
+});
+
+test('10 s bitrate is unchanged by the size cap', () => {
+  expect(planExport(proj(1080, 1920), 10).bitrate).toBe(Math.round(1080 * 1920 * 24 * 0.12));
+  expect(planExport(proj(4096, 4096), 10).bitrate).toBe(12e6);
+});

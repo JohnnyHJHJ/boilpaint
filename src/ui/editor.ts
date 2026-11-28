@@ -76,6 +76,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let view: View = { scale: 1, tx: 0, ty: 0, rotation: 0 };
   let dpr = window.devicePixelRatio || 1;
   let dirty = true, overlayDirty = true, lastBf = -1, raf = 0, closed = false, filling = false, dismissPress = false;
+  let exporting = false; // the export dialog is open: the project must not change under it
 
   // ---------- DOM ----------
   const shell = el('div', 'bp-editor');
@@ -176,13 +177,14 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     changed();
   }
   const undo = () => {
+    if (exporting) return;
     popover.close();
     // While a move/scale/rotate is pending, undo just takes that back (it is not in history yet).
     if (sel.pending && !sel.isImage) { sel.resetPending(); return; }
     endSelection(false);
     restore(history.undo());
   };
-  const redo = () => { popover.close(); endSelection(false); restore(history.redo()); };
+  const redo = () => { if (exporting) return; popover.close(); endSelection(false); restore(history.redo()); };
 
   function updateUndo(): void {
     undoBtn.disabled = !history.canUndo && !(sel.pending && !sel.isImage);
@@ -418,11 +420,12 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   exportBtn.addEventListener('click', () => {
     popover.close();
     endSelection(true); // a pending move is part of what gets exported
-    openExportDialog(p, deps.assets);
+    exporting = true;
+    openExportDialog(p, deps.assets, () => { exporting = false; });
   });
 
   const onKey = (e: KeyboardEvent) => {
-    if (!(e.ctrlKey || e.metaKey) || (e.target as HTMLElement)?.tagName === 'INPUT') return;
+    if (exporting || !(e.ctrlKey || e.metaKey) || (e.target as HTMLElement)?.tagName === 'INPUT') return;
     const k = e.key.toLowerCase();
     if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
     else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); }
@@ -437,6 +440,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
 
   function onStrokeStart({ x, y, route }: { x: number; y: number; route: 'draw' | 'erase' }): void {
     live = null;
+    if (exporting) return; // no live stroke: move/end are no-ops
     // A press that dismissed a popover: a tap only dismisses, a real drag still draws (see onStrokeEnd).
     dismissPress = performance.now() - popover.dismissedAt < 100;
     popover.close();
@@ -622,6 +626,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     onStrokeEnd,
     onStrokeCancel: onStrokeEnd,
     onTouch: (kind, id, x, y, t) => {
+      if (exporting) { gesture.cancel(); return; } // no undo/redo taps or pinches under the export dialog
       if (kind === 'down') { popover.close(); gesture.down(id, x, y, t); }
       else if (kind === 'move') gesture.move(id, x, y, t);
       else if (kind === 'cancel') gesture.cancel();
