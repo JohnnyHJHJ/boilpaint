@@ -236,30 +236,32 @@ function drawSpray(ctx: Ctx, pts: number[], color: string, size: number, opacity
 }
 
 function drawPixel(ctx: Ctx, pts: number[], color: string, size: number, opacity: number): void {
-  ctx.imageSmoothingEnabled = false;
-  ctx.globalAlpha = opacity;
-  ctx.fillStyle = color;
   const s = Math.max(1, Math.round(size));
   const off = Math.floor(s / 2);
-  const put = (x: number, y: number) => ctx.fillRect(x - off, y - off, s, s);
-  const n = pts.length / 2;
-  if (n === 0) return;
-  let px = Math.round(pts[0]), py = Math.round(pts[1]);
-  put(px, py);
-  for (let i = 1; i < n; i++) {
-    const qx = Math.round(pts[i * 2]), qy = Math.round(pts[i * 2 + 1]);
-    // Bresenham from (px,py) to (qx,qy); the start was already stamped.
-    const dx = Math.abs(qx - px), dy = -Math.abs(qy - py);
-    const sx = px < qx ? 1 : -1, sy = py < qy ? 1 : -1;
-    let err = dx + dy, x = px, y = py;
-    while (x !== qx || y !== qy) {
-      const e2 = 2 * err;
-      if (e2 >= dy) { err += dy; x += sx; }
-      if (e2 <= dx) { err += dx; y += sy; }
-      put(x, y);
+  // Opaque stamps in a scratch layer, composited once with opacity, so overlapping stamps never blotch.
+  layered(ctx, pointsBounds(pts, s + 2), opacity, (g) => {
+    g.imageSmoothingEnabled = false;
+    g.fillStyle = color;
+    const put = (x: number, y: number) => g.fillRect(x - off, y - off, s, s);
+    const n = pts.length / 2;
+    if (n === 0) return;
+    let px = Math.round(pts[0]), py = Math.round(pts[1]);
+    put(px, py);
+    for (let i = 1; i < n; i++) {
+      const qx = Math.round(pts[i * 2]), qy = Math.round(pts[i * 2 + 1]);
+      // Bresenham from (px,py) to (qx,qy); the start was already stamped.
+      const dx = Math.abs(qx - px), dy = -Math.abs(qy - py);
+      const sx = px < qx ? 1 : -1, sy = py < qy ? 1 : -1;
+      let err = dx + dy, x = px, y = py;
+      while (x !== qx || y !== qy) {
+        const e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x += sx; }
+        if (e2 <= dx) { err += dx; y += sy; }
+        put(x, y);
+      }
+      px = qx; py = qy;
     }
-    px = qx; py = qy;
-  }
+  });
 }
 
 function drawBrush(
@@ -310,7 +312,11 @@ function drawFill(ctx: Ctx, it: Extract<Item, { kind: 'fill' }>, assets: AssetCa
 /** Draw one item onto the (identity-based, 1:1) raster canvas. Erase items cut with destination-out. */
 export function drawItem(ctx: OffscreenCanvasRenderingContext2D, it: Item, assets: AssetCache): void {
   ctx.save();
-  ctx.setTransform(...(it.transform as Mat2D));
+  const t = it.transform as Mat2D;
+  // Pixel items snap the translation to whole pixels so stamps stay crisp. fillRect ignores
+  // imageSmoothingEnabled, so rotated or scaled pixel items are still anti-aliased (accepted).
+  const isPixel = (it.kind === 'stroke' || it.kind === 'shape') && it.brush === 'pixel';
+  ctx.setTransform(t[0], t[1], t[2], t[3], isPixel ? Math.round(t[4]) : t[4], isPixel ? Math.round(t[5]) : t[5]);
   switch (it.kind) {
     case 'stroke':
       drawBrush(ctx, it.brush, it.points, it.color, it.size, it.opacity, it.seed, true);

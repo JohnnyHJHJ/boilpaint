@@ -57,7 +57,7 @@ async function main() {
 
   const raster = new RunRaster(W, H);
   const runs = splitRuns(items);
-  const live = new Set(runs.map(runCacheKey));
+  const live = new Set(runs.map((r) => runCacheKey(r, assets)));
 
   const canvas = document.getElementById('c') as HTMLCanvasElement;
   canvas.width = W; canvas.height = H;

@@ -1,8 +1,19 @@
 import type { Run } from '../model/runs';
+import type { Item } from '../model/types';
 import { drawItem, type AssetCache } from './brushes';
 
-export function runCacheKey(run: Run): string {
-  return run.key + ':' + run.ops.map((o) => o.id + o.transform.join(',')).join('|');
+// Items are immutable: an edit produces a new object, so object identity is the version.
+const versions = new WeakMap<Item, number>();
+let nextVersion = 1;
+function versionOf(it: Item): number {
+  let v = versions.get(it);
+  if (v === undefined) { v = nextVersion++; versions.set(it, v); }
+  return v;
+}
+
+/** Cache key: run key plus each op's identity version; fill ops also record whether their mask is loaded. */
+export function runCacheKey(run: Run, assets: AssetCache): string {
+  return run.key + ':' + run.ops.map((o) => versionOf(o) + (o.kind === 'fill' ? (assets.get(o.mask) ? 'm' : 'x') : '')).join('|');
 }
 
 /** Caches one full-size OffscreenCanvas per run; re-rasterizes only when the run's cache key changes. */
@@ -13,7 +24,7 @@ export class RunRaster {
   constructor(private width: number, private height: number) {}
 
   canvasFor(run: Run, assets: AssetCache): OffscreenCanvas {
-    const key = runCacheKey(run);
+    const key = runCacheKey(run, assets);
     const hit = this.cache.get(key);
     if (hit) return hit;
     const canvas = this.spare.pop() ?? new OffscreenCanvas(this.width, this.height);
