@@ -18,7 +18,7 @@ const BACKGROUNDS = ['#ffffff', '#fff6dc', '#ffe3ec', '#dff3ff', '#e5f7e1', '#2b
 export const fileName = (name: string) => (name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'drawing') + '.boil';
 
 /** A small modal over the screen; returns a close function. */
-function modal(content: HTMLElement): () => void {
+export function modal(content: HTMLElement): () => void {
   const back = el('div', 'bp-modal-back');
   const box = el('div', 'bp-modal');
   box.appendChild(content);
@@ -31,7 +31,7 @@ function modal(content: HTMLElement): () => void {
   return close;
 }
 
-function button(label: string, cls: string, fn: () => void): HTMLButtonElement {
+export function button(label: string, cls: string, fn: () => void): HTMLButtonElement {
   const b = el('button', 'bp-mbtn ' + cls, label);
   b.type = 'button';
   b.addEventListener('click', fn);

@@ -103,6 +103,7 @@ export class Autosaver {
   private pending: Project | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private inflight: Promise<void> = Promise.resolve();
+  private disposed = false;
 
   constructor(
     private save: (p: Project) => Promise<void>,
@@ -111,7 +112,15 @@ export class Autosaver {
     private onOk?: () => void,
   ) {}
 
+  /** Stops for good: clears the timer, drops the pending project, and makes schedule/flush no-ops. */
+  dispose(): void {
+    this.disposed = true;
+    this.pending = null;
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+  }
+
   schedule(p: Project): void {
+    if (this.disposed) return;
     this.pending = p;
     this.arm(this.delayMs);
   }
@@ -123,11 +132,12 @@ export class Autosaver {
 
   flush(): Promise<void> {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    const p = this.pending;
+    const p = this.disposed ? null : this.pending;
     if (p) {
       this.pending = null;
       const run = this.save(p).then(() => this.onOk?.(), (e) => {
         console.error('autosave failed', e);
+        if (this.disposed) return;
         this.pending ??= p; // keep the newest project for the retry
         this.arm(RETRY_MS);
         this.onError?.(e);

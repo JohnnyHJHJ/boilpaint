@@ -5,7 +5,7 @@ import { saveBoilFile } from './storage/file';
 import { makeThumb } from './storage/thumb';
 import { decodeBitmap } from './render/assets';
 import { openEditor, type EditorAssets } from './ui/editor';
-import { fileName, openProjectsScreen } from './ui/projects';
+import { button, fileName, modal, openProjectsScreen } from './ui/projects';
 import { saveOrShare } from './ui/share';
 import { el } from './ui/tools';
 
@@ -71,6 +71,23 @@ async function openNew(p: Project, assets?: Map<string, Blob>): Promise<void> {
   await startEditor(p, blobs, await decodeAll(blobs));
 }
 
+const hasContent = (p: Project) => p.layers.some((l) => l.kind === 'image' || l.items.length > 0);
+
+/** Fallback mode only: Back would drop the drawing, so ask first. Cancel just closes the dialog. */
+function confirmUnsaved(save: () => void, discard: () => void): void {
+  const box = el('div');
+  box.appendChild(el('h2', 'bp-modal-title', 'Not saved on this device'));
+  box.appendChild(el('p', 'bp-note', "This drawing isn't saved on this device. Save a file first?"));
+  const actions = el('div', 'bp-actions');
+  const close = modal(box);
+  actions.append(
+    button('Cancel', '', close),
+    button('Discard', 'danger', () => { close(); discard(); }),
+    button('Save file', 'primary', () => { close(); save(); }),
+  );
+  box.appendChild(actions);
+}
+
 async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: Map<string, ImageBitmap>): Promise<void> {
   await session?.close();
   screen?.close();
@@ -127,6 +144,8 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
       console.error('final save failed', e);
       saveFailed(); // the banner stays up on the projects screen; its Save file button still holds this drawing
     }
+    saver.dispose(); // no stale retry may overwrite a newer save after this session
+
     for (const b of bitmaps.values()) b.close();
     if (import.meta.env.DEV) delete (window as unknown as { __bp?: unknown }).__bp;
   };
@@ -135,7 +154,14 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
   editor = openEditor(app, initial, {
     assets,
     onChange: (p) => { latest = p; thumbDirty = true; saver.schedule(p); },
-    onBack: () => { void end().then(() => { session = null; showProjects(); }); },
+    onBack: () => {
+      const leave = () => void end().then(() => { session = null; showProjects(); });
+      if (storageOk || !hasContent(latest)) { leave(); return; }
+      confirmUnsaved(
+        () => { const p = latest; void saveBoilFile(p, blobs).then((b) => saveOrShare(b, fileName(p.name))).then(leave, (e) => console.error('save failed', e)); },
+        leave,
+      );
+    },
   });
   // A freshly created project is stored right away so it exists even if nothing is drawn.
   if (storageOk) void saveProject(initial).catch((e) => { console.error(e); saveFailed(); });

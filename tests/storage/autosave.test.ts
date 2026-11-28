@@ -47,3 +47,15 @@ test('Autosaver reports a failed save via onError, keeps the project and retries
   expect(save).toHaveBeenLastCalledWith(p);
   expect(onOk).toHaveBeenCalledTimes(1);
 });
+
+test('after dispose a pending retry never saves again', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const save = vi.fn(async () => { throw new Error('quota'); });
+  const a = new Autosaver(save, 800);
+  a.schedule(mk('d')); await a.flush();
+  expect(save).toHaveBeenCalledTimes(1);
+  a.dispose();
+  await vi.advanceTimersByTimeAsync(20000);
+  a.schedule(mk('e')); await a.flush();
+  expect(save).toHaveBeenCalledTimes(1);
+});
