@@ -178,7 +178,8 @@ export function openProjectsScreen(root: HTMLElement, deps: ProjectsDeps): { clo
   const openBtn = button('Open file', 'bp-openfile', () => fileInput.click());
   const fileInput = el('input');
   fileInput.type = 'file';
-  fileInput.accept = '.boil,application/zip';
+  // Drive and chat apps often label .boil files as octet-stream; listing it keeps them pickable. The contents are checked on open.
+  fileInput.accept = '.boil,application/zip,application/octet-stream';
   fileInput.hidden = true;
   head.append(openBtn, fileInput);
   const grid = el('div', 'bp-pgrid');
