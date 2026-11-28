@@ -71,6 +71,16 @@ async function openNew(p: Project, assets?: Map<string, Blob>): Promise<void> {
   await startEditor(p, blobs, await decodeAll(blobs));
 }
 
+let toastTimer = 0;
+function say(msg: string): void {
+  let t = document.querySelector<HTMLElement>('.bp-maintoast');
+  if (!t) { t = el('div', 'bp-toast bp-maintoast'); t.style.position = 'fixed'; document.body.appendChild(t); }
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => t!.classList.remove('show'), 2400);
+}
+
 const hasContent = (p: Project) => p.layers.some((l) => l.kind === 'image' || l.items.length > 0);
 
 /** Fallback mode only: Back would drop the drawing, so ask first. Cancel just closes the dialog. */
@@ -158,7 +168,13 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
       const leave = () => void end().then(() => { session = null; showProjects(); });
       if (storageOk || !hasContent(latest)) { leave(); return; }
       confirmUnsaved(
-        () => { const p = latest; void saveBoilFile(p, blobs).then((b) => saveOrShare(b, fileName(p.name))).then(leave, (e) => console.error('save failed', e)); },
+        () => {
+          const p = latest;
+          void saveBoilFile(p, blobs).then((b) => saveOrShare(b, fileName(p.name))).then(
+            (done) => { if (done) leave(); else say('Not saved — still here.'); },
+            (e) => { console.error('save failed', e); say('Not saved — still here.'); },
+          );
+        },
         leave,
       );
     },
