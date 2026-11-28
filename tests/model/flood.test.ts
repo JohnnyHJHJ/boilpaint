@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { floodFill } from '../../src/model/flood';
+import { floodFill, growFill } from '../../src/model/flood';
 
 type Px = [number, number, number, number];
 function image(w: number, h: number, paint: (x: number, y: number) => Px) {
@@ -43,5 +43,45 @@ describe('floodFill', () => {
     expect(floodFill(px, 10, 10, -1, 3)).toBeNull();
     expect(floodFill(px, 10, 10, 10, 3)).toBeNull();
     expect(floodFill(px, 10, 10, 3, 10)).toBeNull();
+  });
+});
+
+describe('growFill', () => {
+  const T: Px = [0, 0, 0, 0]; // transparent
+  const soft: Px = [0, 0, 0, 128]; // a line's anti-aliased edge
+  const at = (r: { mask: Uint8Array; x: number; y: number; w: number; h: number }, x: number, y: number) =>
+    x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h ? 0 : r.mask[(y - r.y) * r.w + (x - r.x)];
+
+  test('grows the region and its crop box by 2 px into transparent pixels', () => {
+    const px = image(20, 20, () => T);
+    const res = { mask: new Uint8Array([255]), x: 10, y: 10, w: 1, h: 1 };
+    const g = growFill(res, px, 20, 20);
+    expect([g.x, g.y, g.w, g.h]).toEqual([8, 8, 5, 5]);
+    expect(at(g, 12, 10)).toBe(255);
+    expect(at(g, 10, 8)).toBe(255);
+    expect(at(g, 11, 11)).toBe(255); // diamond: one step right, one down
+    expect(at(g, 12, 12)).toBe(0); // corner is 4 steps away
+  });
+
+  test('clamps to the image bounds', () => {
+    const px = image(5, 5, () => T);
+    const g = growFill({ mask: new Uint8Array([255]), x: 0, y: 0, w: 1, h: 1 }, px, 5, 5);
+    expect([g.x, g.y, g.w, g.h]).toEqual([0, 0, 3, 3]);
+  });
+
+  test('covers a soft line edge but never the opaque core, and never leaks past it', () => {
+    // columns: 0..3 empty (filled region), 4 soft edge, 5 opaque core, 6.. empty other side
+    const px = image(10, 3, (x) => (x === 4 ? soft : x === 5 ? K : T));
+    const res = floodFill(px, 10, 3, 1, 1)!;
+    expect(res.w).toBe(4);
+    const g = growFill(res, px, 10, 3);
+    expect(at(g, 4, 1)).toBe(255); // seam pixel now filled
+    expect(at(g, 5, 1)).toBe(0); // line core untouched
+    expect(at(g, 6, 1)).toBe(0); // no leak to the other side
+  });
+
+  test('r = 0 returns the result unchanged', () => {
+    const res = { mask: new Uint8Array([255]), x: 1, y: 1, w: 1, h: 1 };
+    expect(growFill(res, image(3, 3, () => T), 3, 3, 0)).toBe(res);
   });
 });

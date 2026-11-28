@@ -1,6 +1,6 @@
 import { GestureTracker } from '../input/gestures';
 import { PenTracker } from '../input/pointer';
-import { floodFill } from '../model/flood';
+import { floodFill, growFill } from '../model/flood';
 import { History } from '../model/history';
 import { mul } from '../model/geometry';
 import { addImageLayer, appendItem, getLayer, newId, removeItems, updateLayer } from '../model/project';
@@ -310,7 +310,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (t === 'shape') return shapePanel();
     if (t === 'fill') {
       const box = el('div', 'bp-panel');
-      box.append(el('div', 'bp-panel-title', 'Fill'), el('p', 'bp-note', `Fills with the ${BRUSH_LABELS[lastBrush]}'s opacity and boil.`));
+      box.append(el('div', 'bp-panel-title', 'Fill'), el('p', 'bp-note', `Fills solid, with the ${BRUSH_LABELS[lastBrush]}'s boil.`));
       return box;
     }
     return null;
@@ -566,14 +566,17 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     filling = true;
     // Capture the look at tap time: the color or brush may change while the mask encodes.
     const color = palette.color();
-    const { opacity, boil } = settings[lastBrush];
+    const { boil } = settings[lastBrush];
+    const opacity = 1; // a see-through fill would show the seam it covers under the line
     try {
       const W = p.width, H = p.height;
       const c = new OffscreenCanvas(W, H);
       const g = c.getContext('2d', { willReadFrequently: true })!;
       for (const it of layer.items) drawItem(g, it, deps.assets);
-      const res = floodFill(g.getImageData(0, 0, W, H).data, W, H, x, y);
-      if (!res) return;
+      const rgba = g.getImageData(0, 0, W, H).data;
+      const flood = floodFill(rgba, W, H, x, y);
+      if (!flood) return;
+      const res = growFill(flood, rgba, W, H); // tuck under the lines' soft edges so no seam shows
       const img = new ImageData(res.w, res.h);
       for (let i = 0; i < res.mask.length; i++) img.data[i * 4 + 3] = res.mask[i];
       const mc = new OffscreenCanvas(res.w, res.h);
