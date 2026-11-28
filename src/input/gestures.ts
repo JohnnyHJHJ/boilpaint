@@ -1,0 +1,68 @@
+export type GestureEvent = 'undo' | 'redo';
+export interface Transform { dx: number; dy: number; scale: number; cx: number; cy: number }
+
+const TAP_MS = 250;
+const TAP_SLOP = 10;
+
+interface Finger { x: number; y: number; sx: number; sy: number }
+
+/** Finger-only gesture recogniser. Pure and time-injected (callers pass t in ms). */
+export class GestureTracker {
+  onTransform: (d: Transform) => void = () => {};
+
+  private fingers = new Map<number, Finger>();
+  private startT = 0;
+  private maxCount = 0;
+  private moved = false;
+  // baseline for deltas
+  private bx = 0; private by = 0; private bd = 0;
+
+  down(id: number, x: number, y: number, t: number): void {
+    if (this.fingers.size === 0) {
+      this.startT = t; this.maxCount = 0; this.moved = false;
+    }
+    this.fingers.set(id, { x, y, sx: x, sy: y });
+    this.maxCount = Math.max(this.maxCount, this.fingers.size);
+    this.rebase();
+  }
+
+  move(id: number, x: number, y: number, _t: number): void {
+    const f = this.fingers.get(id);
+    if (!f) return;
+    f.x = x; f.y = y;
+    if (!this.moved && Math.hypot(x - f.sx, y - f.sy) > TAP_SLOP) this.moved = true;
+    if (!this.moved) return; // baseline stays at the start so the first emit catches up
+    const m = this.measure();
+    const scale = this.bd > 0 && m.d > 0 ? m.d / this.bd : 1;
+    this.onTransform({ dx: m.cx - this.bx, dy: m.cy - this.by, scale, cx: m.cx, cy: m.cy });
+    this.bx = m.cx; this.by = m.cy; this.bd = m.d;
+  }
+
+  up(id: number, t: number): GestureEvent | null {
+    if (!this.fingers.delete(id)) return null;
+    if (this.fingers.size > 0) { this.rebase(); return null; }
+    const tap = !this.moved && t - this.startT <= TAP_MS;
+    if (tap && this.maxCount === 2) return 'undo';
+    if (tap && this.maxCount === 3) return 'redo';
+    return null;
+  }
+
+  /** Abort everything in progress (e.g. the pen came down). Fires no taps. */
+  cancel(): void {
+    this.fingers.clear();
+    this.maxCount = 0;
+    this.moved = true;
+  }
+
+  private measure(): { cx: number; cy: number; d: number } {
+    const [a, b] = [...this.fingers.values()];
+    if (!b) return { cx: a.x, cy: a.y, d: 0 };
+    return { cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
+  }
+
+  private rebase(): void {
+    if (this.fingers.size === 0) return;
+    const m = this.measure();
+    this.bx = m.cx; this.by = m.cy; this.bd = m.d;
+  }
+}

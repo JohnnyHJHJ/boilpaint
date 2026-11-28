@@ -1,0 +1,158 @@
+export type Route = 'draw' | 'erase' | 'gesture' | 'ignore';
+
+/** Pen side-button bit in PointerEvent.buttons. Spike result pending: change here only. */
+export const SIDE_BUTTON_MASK = 2;
+const ERASER_MASK = 32;
+const PEN_ACTIVE_GRACE_MS = 500;
+
+export function routePointer(
+  e: { pointerType: string; button: number; buttons: number },
+  state: { penActiveUntil: number; now: number; eraserTool: boolean },
+): Route {
+  switch (e.pointerType) {
+    case 'pen':
+      if ((e.buttons & ERASER_MASK) || e.button === 5 || (e.buttons & SIDE_BUTTON_MASK)) return 'erase';
+      return state.eraserTool ? 'erase' : 'draw';
+    case 'mouse':
+      return state.eraserTool ? 'erase' : 'draw';
+    case 'touch':
+      return state.now < state.penActiveUntil ? 'ignore' : 'gesture';
+    default:
+      return 'ignore';
+  }
+}
+
+export interface PenTrackerOpts {
+  toCanvas(x: number, y: number): [number, number];
+  isEraserTool(): boolean;
+  onStrokeStart(p: { x: number; y: number; route: 'draw' | 'erase' }): void;
+  /** points: flat canvas coords (coalesced). predicted: flat canvas coords, preview only. */
+  onStrokeMove(points: number[], predicted: number[]): void;
+  onStrokeEnd(): void;
+  onStrokeCancel(): void;
+  onTouch(kind: 'down' | 'move' | 'up' | 'cancel', id: number, x: number, y: number, t: number): void;
+}
+
+export class PenTracker {
+  private until = 0;
+  private strokeId: number | null = null;
+  private strokeRoute: 'draw' | 'erase' = 'draw';
+  private touches = new Map<number, [number, number]>();
+  private readonly off: Array<() => void> = [];
+
+  constructor(private el: HTMLElement, private opts: PenTrackerOpts) {
+    el.style.touchAction = 'none';
+    this.on('pointerdown', this.onDown);
+    this.on('pointerup', this.onUp);
+    this.on('pointercancel', this.onCancel);
+    this.on('pointermove', this.onHoverMove);
+    // lower latency where supported, otherwise plain pointermove
+    this.on('onpointerrawupdate' in window ? 'pointerrawupdate' : 'pointermove', this.onStrokeMove);
+  }
+
+  /** Touches are ignored while now < penActiveUntil() (pen down, or hovered in the last 500 ms). */
+  penActiveUntil(): number { return this.until; }
+
+  dispose(): void {
+    for (const o of this.off) o();
+    this.off.length = 0;
+    if (this.strokeId !== null) { this.strokeId = null; this.opts.onStrokeCancel(); }
+  }
+
+  private on(type: string, h: (e: PointerEvent) => void): void {
+    const fn = h as EventListener;
+    this.el.addEventListener(type, fn);
+    this.off.push(() => this.el.removeEventListener(type, fn));
+  }
+
+  private route(e: PointerEvent): Route {
+    return routePointer(e, { penActiveUntil: this.until, now: performance.now(), eraserTool: this.opts.isEraserTool() });
+  }
+
+  private onDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') {
+      if (this.route(e) !== 'gesture') return;
+      this.touches.set(e.pointerId, [e.clientX, e.clientY]);
+      try { this.el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      this.opts.onTouch('down', e.pointerId, e.clientX, e.clientY, e.timeStamp);
+      return;
+    }
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.pointerType === 'pen') {
+      this.until = Infinity;
+      this.cancelTouches(e.timeStamp);
+    }
+    const r = this.route(e);
+    if (r !== 'draw' && r !== 'erase') return;
+    if (this.strokeId !== null) return;
+    e.preventDefault();
+    try { this.el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    this.begin(e, r);
+  };
+
+  private begin(e: PointerEvent, r: 'draw' | 'erase'): void {
+    this.strokeId = e.pointerId;
+    this.strokeRoute = r;
+    const [x, y] = this.opts.toCanvas(e.clientX, e.clientY);
+    this.opts.onStrokeStart({ x, y, route: r });
+  }
+
+  private onStrokeMove = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') {
+      if (this.touches.has(e.pointerId)) this.opts.onTouch('move', e.pointerId, e.clientX, e.clientY, e.timeStamp);
+      return;
+    }
+    if (e.pointerId !== this.strokeId) return;
+    const r = this.route(e);
+    if ((r === 'draw' || r === 'erase') && r !== this.strokeRoute) {
+      // side button pressed/released mid-stroke: split the stroke at this point
+      this.opts.onStrokeEnd();
+      this.begin(e, r);
+      return;
+    }
+    const pts = this.flat(e.getCoalescedEvents?.() ?? []);
+    const points = pts.length ? pts : this.flat([e]);
+    const predicted = this.flat(e.getPredictedEvents?.() ?? []);
+    this.opts.onStrokeMove(points, predicted);
+  };
+
+  private onHoverMove = (e: PointerEvent): void => {
+    if (e.pointerType === 'pen' && this.strokeId === null) this.until = performance.now() + PEN_ACTIVE_GRACE_MS;
+  };
+
+  private onUp = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') {
+      if (this.touches.delete(e.pointerId)) this.opts.onTouch('up', e.pointerId, e.clientX, e.clientY, e.timeStamp);
+      return;
+    }
+    if (e.pointerId !== this.strokeId) return;
+    this.strokeId = null;
+    if (e.pointerType === 'pen') this.until = performance.now() + PEN_ACTIVE_GRACE_MS;
+    this.opts.onStrokeEnd();
+  };
+
+  private onCancel = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') {
+      if (this.touches.delete(e.pointerId)) this.opts.onTouch('cancel', e.pointerId, e.clientX, e.clientY, e.timeStamp);
+      return;
+    }
+    if (e.pointerId !== this.strokeId) return;
+    this.strokeId = null;
+    if (e.pointerType === 'pen') this.until = performance.now() + PEN_ACTIVE_GRACE_MS;
+    this.opts.onStrokeCancel();
+  };
+
+  private cancelTouches(t: number): void {
+    for (const [id, [x, y]] of this.touches) this.opts.onTouch('cancel', id, x, y, t);
+    this.touches.clear();
+  }
+
+  private flat(evs: PointerEvent[]): number[] {
+    const out: number[] = [];
+    for (const ev of evs) {
+      const [x, y] = this.opts.toCanvas(ev.clientX, ev.clientY);
+      out.push(x, y);
+    }
+    return out;
+  }
+}
