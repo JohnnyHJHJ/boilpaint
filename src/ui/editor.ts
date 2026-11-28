@@ -122,7 +122,6 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   shell.append(stage, top, rail.root, palette.root, bar, toast);
   root.appendChild(shell);
 
-  const compositor = new Compositor(glCanvas);
   const octx = overlay.getContext('2d')! as unknown as OffscreenCanvasRenderingContext2D;
 
   /** Selected items are drawn by the selection overlay while they move, so GL gets the project without them. */
@@ -133,7 +132,17 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     compositor.setProject(q, deps.assets);
     dirty = true;
   }
-  pushGL();
+  // No WebGL2 (or the canvas is over this GPU's limit): undo what was set up and let the caller recover.
+  let compositor!: Compositor;
+  try {
+    compositor = new Compositor(glCanvas);
+    pushGL();
+  } catch (e) {
+    compositor?.dispose();
+    popover.dispose();
+    shell.remove();
+    throw e;
+  }
 
   const sel: SelectionOverlay = new SelectionOverlay({
     view: () => view,

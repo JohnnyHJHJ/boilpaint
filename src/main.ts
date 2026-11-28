@@ -4,7 +4,7 @@ import { Autosaver, getAssets, loadProject, openDb, putAsset, requestPersistence
 import { saveBoilFile } from './storage/file';
 import { makeThumb } from './storage/thumb';
 import { decodeBitmap } from './render/assets';
-import { openEditor, type EditorAssets } from './ui/editor';
+import { openEditor, type EditorAssets, type EditorDeps } from './ui/editor';
 import { button, fileName, modal, openProjectsScreen } from './ui/projects';
 import { saveOrShare } from './ui/share';
 import { el } from './ui/tools';
@@ -161,7 +161,7 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
   };
   session = { close: end };
 
-  editor = openEditor(app, initial, {
+  const opts: EditorDeps = {
     assets,
     onChange: (p) => { latest = p; thumbDirty = true; saver.schedule(p); },
     onBack: () => {
@@ -178,7 +178,24 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
         leave,
       );
     },
-  });
+  };
+  try {
+    editor = openEditor(app, initial, opts);
+  } catch (e) {
+    // Graphics unavailable (no WebGL2, context limit, canvas over the GPU limit): back to the projects, nothing left running.
+    console.error('editor failed to open', e);
+    ending = true;
+    clearInterval(thumbTimer);
+    document.removeEventListener('visibilitychange', onVis);
+    window.removeEventListener('pagehide', flush);
+    saver.dispose();
+    for (const b of bitmaps.values()) b.close();
+    rescue = null;
+    session = null;
+    showProjects();
+    say("Couldn't open the drawing (graphics unavailable)");
+    return;
+  }
   // A freshly created project is stored right away so it exists even if nothing is drawn.
   if (storageOk) void saveProject(initial).catch((e) => { console.error(e); saveFailed(); });
 
