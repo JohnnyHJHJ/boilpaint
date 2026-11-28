@@ -11,6 +11,8 @@ The app lives at https://johnnyhjhj.github.io/boilpaint/
 ## 2. Works offline
 - [ ] Turn on airplane mode. Close Boilpaint completely (swipe it away from recent apps) and open it from the home screen icon. It should open and your projects should still be there.
 - [ ] Draw a few strokes, close the app, reopen it. Your drawing is still there.
+- [ ] **Coming back:** open a drawing, switch to another app (or turn the screen off) and leave it about 10 minutes. Come back to Boilpaint. The drawing is still there and still boils, and you can keep drawing.
+- [ ] **Open a .boil file:** on the projects screen tap ⋯ > **Save as file** on a drawing (the file goes to Downloads). Then tap **Open file** and pick that .boil from Downloads. Do it once more with a .boil from Google Drive (upload one first). Both should open as a drawing.
 
 ## 3. Pen and fingers
 - [ ] **Palm:** rest your whole hand on the screen while drawing with the pen. Only the pen should draw, and the palm should do nothing.
@@ -21,11 +23,12 @@ The app lives at https://johnnyhjhj.github.io/boilpaint/
 
 ## 4. Animation and export
 - [ ] **Loop seam:** play your animation on loop. Watch the jump from the last frame to the first one. It should look smooth, not like a hitch.
-- [ ] **MP4:** export a 30 second MP4. Send it through a messaging app (Messenger, Viber, anything). Open it on the other end and check it plays.
+- [ ] **MP4:** export a 30 second MP4. When it says "Your video is ready", tap **Share** and send it through a messaging app (Messenger, Viber, anything). Open it on the other end and check it plays. Export again and tap **Save to device**: it should land in Downloads.
+- Note: .boil backups (Save as file) always download to Downloads rather than opening the share sheet, because Chrome can't share that kind of file.
 
 ## 5. Updates
-When I improve the app, you get the new version by reloading while online:
-- [ ] Open Boilpaint with internet on, close it fully, and open it again (or pull down to reload in Chrome). Open it a second time if you do not see the change; the new version is picked up in the background and shows on the next open.
+When I improve the app, you get the new version like this:
+- [ ] Close the app fully (swipe it away from recent apps) and reopen it while online. It updates in the background; the new version shows on the next open, so close it fully and reopen it once more to see the change.
 
 ## If the pen acts strangely: spike page check
 Open https://johnnyhjhj.github.io/boilpaint/spike/pen.html (it works offline too once the app is installed).
