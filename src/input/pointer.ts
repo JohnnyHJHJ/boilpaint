@@ -4,9 +4,16 @@ export type Route = 'draw' | 'erase' | 'gesture' | 'ignore';
 export const SIDE_BUTTON_MASK = 2;
 const ERASER_MASK = 32;
 const PEN_ACTIVE_GRACE_MS = 500;
+/** A touch contact wider or taller than this (CSS px) is a palm or the side of a hand, never a finger. */
+export const PALM_CONTACT_PX = 40;
+
+/** True when a touch contact is too big to be a fingertip. */
+export function isPalm(e: { width?: number; height?: number }): boolean {
+  return (e.width ?? 0) > PALM_CONTACT_PX || (e.height ?? 0) > PALM_CONTACT_PX;
+}
 
 export function routePointer(
-  e: { pointerType: string; button: number; buttons: number },
+  e: { pointerType: string; button: number; buttons: number; width?: number; height?: number },
   state: { penActiveUntil: number; now: number; eraserTool: boolean },
 ): Route {
   switch (e.pointerType) {
@@ -16,7 +23,7 @@ export function routePointer(
     case 'mouse':
       return state.eraserTool ? 'erase' : 'draw';
     case 'touch':
-      return state.now < state.penActiveUntil ? 'ignore' : 'gesture';
+      return state.now < state.penActiveUntil || isPalm(e) ? 'ignore' : 'gesture';
     default:
       return 'ignore';
   }
@@ -31,6 +38,8 @@ export interface PenTrackerOpts {
   onStrokeEnd(): void;
   onStrokeCancel(): void;
   onTouch(kind: 'down' | 'move' | 'up' | 'cancel', id: number, x: number, y: number, t: number): void;
+  /** The pen went down, moved or hovered at time t (event timeStamp, ms). */
+  onPenActivity?(t: number): void;
 }
 
 export class PenTracker {
@@ -81,6 +90,7 @@ export class PenTracker {
     if (e.pointerType === 'pen') {
       this.until = Infinity;
       this.cancelTouches(e.timeStamp);
+      this.opts.onPenActivity?.(e.timeStamp);
     }
     const r = this.route(e);
     if (r !== 'draw' && r !== 'erase') return;
@@ -99,9 +109,13 @@ export class PenTracker {
 
   private onStrokeMove = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') {
-      if (this.touches.has(e.pointerId)) this.opts.onTouch('move', e.pointerId, e.clientX, e.clientY, e.timeStamp);
+      if (!this.touches.has(e.pointerId)) return;
+      // A contact that spreads out mid-gesture is a palm landing: drop the whole gesture.
+      if (isPalm(e)) { this.cancelTouches(e.timeStamp); return; }
+      this.opts.onTouch('move', e.pointerId, e.clientX, e.clientY, e.timeStamp);
       return;
     }
+    if (e.pointerType === 'pen') this.opts.onPenActivity?.(e.timeStamp);
     if (e.pointerId !== this.strokeId) return;
     const r = this.route(e);
     if ((r === 'draw' || r === 'erase') && r !== this.strokeRoute) {
@@ -117,7 +131,9 @@ export class PenTracker {
   };
 
   private onHoverMove = (e: PointerEvent): void => {
-    if (e.pointerType === 'pen' && this.strokeId === null) this.until = performance.now() + PEN_ACTIVE_GRACE_MS;
+    if (e.pointerType !== 'pen') return;
+    if (this.strokeId === null) this.until = performance.now() + PEN_ACTIVE_GRACE_MS;
+    this.opts.onPenActivity?.(e.timeStamp);
   };
 
   private onUp = (e: PointerEvent): void => {

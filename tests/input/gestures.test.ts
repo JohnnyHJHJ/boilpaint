@@ -115,3 +115,27 @@ describe('GestureTracker transforms', () => {
     expect(out[n]).toMatchObject({ dx: 10, dy: 0, scale: 1 });
   });
 });
+
+describe('GestureTracker taps after pen activity', () => {
+  test('a two-finger tap within 1 s of pen activity does not undo', () => {
+    const { g } = make();
+    g.notePen(1000);
+    g.down(1, 100, 100, 1500); g.down(2, 200, 100, 1510);
+    g.up(1, 1600);
+    expect(g.up(2, 1620)).toBeNull();
+  });
+  test('a tap 1 s or more after the pen undoes again', () => {
+    const { g } = make();
+    g.notePen(1000);
+    g.down(1, 100, 100, 2000); g.down(2, 200, 100, 2010);
+    g.up(1, 2100);
+    expect(g.up(2, 2110)).toBe('undo');
+  });
+  test('pen activity during the tap also suppresses it', () => {
+    const { g } = make();
+    g.down(1, 100, 100, 0); g.down(2, 200, 100, 10); g.down(3, 300, 100, 20);
+    g.notePen(50);
+    g.up(1, 80); g.up(2, 90);
+    expect(g.up(3, 100)).toBeNull();
+  });
+});

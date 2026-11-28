@@ -3,6 +3,8 @@ export interface Transform { dx: number; dy: number; scale: number; cx: number; 
 
 const TAP_MS = 250;
 const TAP_SLOP = 10;
+/** No undo/redo taps for this long after the pen was last down, moving or hovering: those touches are the drawing hand. */
+export const PEN_TAP_QUIET_MS = 1000;
 
 interface Finger { x: number; y: number; sx: number; sy: number }
 
@@ -14,8 +16,14 @@ export class GestureTracker {
   private startT = 0;
   private maxCount = 0;
   private moved = false;
+  private penAt = -Infinity;
   // baseline for deltas
   private bx = 0; private by = 0; private bd = 0;
+
+  /** The pen was active at time t (same clock as the touch times). */
+  notePen(t: number): void {
+    this.penAt = Math.max(this.penAt, t);
+  }
 
   down(id: number, x: number, y: number, t: number): void {
     if (this.fingers.size === 0) {
@@ -41,7 +49,7 @@ export class GestureTracker {
   up(id: number, t: number): GestureEvent | null {
     if (!this.fingers.delete(id)) return null;
     if (this.fingers.size > 0) { this.rebase(); return null; }
-    const tap = !this.moved && t - this.startT <= TAP_MS;
+    const tap = !this.moved && t - this.startT <= TAP_MS && t - this.penAt >= PEN_TAP_QUIET_MS;
     if (tap && this.maxCount === 2) return 'undo';
     if (tap && this.maxCount === 3) return 'redo';
     return null;

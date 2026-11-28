@@ -628,6 +628,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     onStrokeMove,
     onStrokeEnd,
     onStrokeCancel: onStrokeEnd,
+    onPenActivity: (t) => gesture.notePen(t),
     onTouch: (kind, id, x, y, t) => {
       if (exporting) { gesture.cancel(); return; } // no undo/redo taps or pinches under the export dialog
       if (kind === 'down') { popover.close(); gesture.down(id, x, y, t); }
