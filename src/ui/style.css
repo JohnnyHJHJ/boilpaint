@@ -203,6 +203,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 .bp-lay-btn.danger { color: #c0334d; }
 .bp-lay-btn:disabled { opacity: 0.35; cursor: default; }
 .bp-lay-ask { font-weight: 800; font-size: 15px; margin-right: 4px; }
+.bp-lay-note { flex-basis: 100%; font-size: 13px; }
 .bp-lay-extra { display: flex; flex-direction: column; gap: 8px; }
 
 /* ---- selection action bar ---- */

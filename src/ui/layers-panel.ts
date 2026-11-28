@@ -1,4 +1,4 @@
-import { addDrawingLayer, duplicateLayer, getLayer, mergeDown, moveLayer, removeLayer, updateLayer } from '../model/project';
+import { addDrawingLayer, duplicateLayer, getLayer, mergeDown, mergeDownBlocker, moveLayer, removeLayer, updateLayer } from '../model/project';
 import type { BoilType, Layer, Project } from '../model/types';
 import { drawItem, type AssetCache } from '../render/brushes';
 import type { Popover } from './popover';
@@ -236,9 +236,9 @@ export function openLayersPanel(anchor: HTMLElement, ctx: LayersCtx): () => void
     const dup = button('Duplicate layer', 'Duplicate');
     dup.disabled = full || !l;
     dup.addEventListener('click', () => l && edit((q) => duplicateLayer(q, l.id)));
-    const idx = l ? p.layers.indexOf(l) : -1;
-    const merge = button('Merge down', 'Merge down');
-    merge.disabled = !l || l.kind !== 'drawing' || idx < 1 || p.layers[idx - 1].kind !== 'drawing';
+    const blocker = l ? mergeDownBlocker(p, l.id) : 'No layer';
+    const merge = button(blocker ?? 'Merge down', 'Merge down');
+    merge.disabled = !!blocker;
     merge.addEventListener('click', () => l && edit((q) => mergeDown(q, l.id)));
     const del = button('Delete layer', 'Delete', 'bp-lay-btn danger');
     del.disabled = p.layers.length <= 1;
@@ -247,6 +247,9 @@ export function openLayersPanel(anchor: HTMLElement, ctx: LayersCtx): () => void
       if (hasContent(l)) { confirmDelete = l.id; render(); } else edit((q) => removeLayer(q, l.id));
     });
     actions.append(add, dup, merge, del);
+    // Say why merging is off when the reason isn't obvious (a drawing layer sitting on a drawing layer).
+    const idx = l ? p.layers.indexOf(l) : -1;
+    if (blocker && l?.kind === 'drawing' && idx >= 1 && p.layers[idx - 1].kind === 'drawing') actions.appendChild(el('p', 'bp-note bp-lay-note', blocker));
   }
 
   render();

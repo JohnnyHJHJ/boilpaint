@@ -76,11 +76,24 @@ export function duplicateLayer(p: Project, id: string): Project {
   return touch({ ...p, layers, activeLayerId: copy.id });
 }
 
-export function mergeDown(p: Project, id: string): Project {
+/** Why a layer can't be merged into the one below without changing the picture, or null when it can. */
+export function mergeDownBlocker(p: Project, id: string): string | null {
   const idx = p.layers.findIndex((l) => l.id === id);
-  if (idx < 1) return p;
+  if (idx < 1) return 'Nothing below to merge into';
   const upper = p.layers[idx], lower = p.layers[idx - 1];
-  if (upper.kind !== 'drawing' || lower.kind !== 'drawing') return p;
+  if (upper.kind !== 'drawing' || lower.kind !== 'drawing') return 'Only drawing layers merge';
+  if (!upper.visible || !lower.visible) return "Can't merge: a hidden layer";
+  if (upper.opacity < 1 || lower.opacity < 1) return "Can't merge: a see-through layer";
+  // Its eraser strokes would cut the layer below too.
+  if (upper.items.some((it) => it.kind === 'erase')) return "Can't merge: layer has erased parts";
+  return null;
+}
+
+/** Joins a drawing layer into the drawing layer below. A no-op whenever that would change the picture (see mergeDownBlocker). */
+export function mergeDown(p: Project, id: string): Project {
+  if (mergeDownBlocker(p, id)) return p;
+  const idx = p.layers.findIndex((l) => l.id === id);
+  const upper = p.layers[idx] as DrawingLayer, lower = p.layers[idx - 1] as DrawingLayer;
   const merged: DrawingLayer = { ...lower, items: [...lower.items, ...upper.items] };
   const layers = [...p.layers.slice(0, idx - 1), merged, ...p.layers.slice(idx + 1)];
   return touch({ ...p, layers, activeLayerId: merged.id });

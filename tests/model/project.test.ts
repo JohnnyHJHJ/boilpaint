@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
-  addDrawingLayer, addImageLayer, appendItem, createProject, duplicateLayer, getLayer, mergeDown,
+  addDrawingLayer, addImageLayer, appendItem, createProject, duplicateLayer, getLayer, mergeDown, mergeDownBlocker,
   imageLayerFor, moveLayer, newId, removeItems, removeLayer, updateItems, updateLayer,
 } from '../../src/model/project';
 import { DEFAULT_TIMING } from '../../src/model/timing';
@@ -96,6 +96,51 @@ describe('layers', () => {
     const p = addImageLayer(base(), img);
     expect(mergeDown(p, p.layers[0].id)).toBe(p);
     expect(mergeDown(p, p.layers[1].id)).toBe(p);
+  });
+  describe('mergeDown that would change the picture is a no-op', () => {
+    const two = () => {
+      let p = addDrawingLayer(base());
+      const [a, b] = p.layers.map((l) => l.id);
+      p = appendItem(appendItem(p, a, st('1')), b, st('2'));
+      return { p, a, b };
+    };
+    const erase = { id: 'e', kind: 'erase' as const, size: 8, points: [0, 0, 5, 5], transform: IDENTITY };
+    test('upper layer hidden', () => {
+      const { p, b } = two();
+      const q = updateLayer(p, b, { visible: false });
+      expect(mergeDownBlocker(q, b)).toMatch(/hidden/);
+      expect(mergeDown(q, b)).toBe(q);
+    });
+    test('upper layer see-through', () => {
+      const { p, b } = two();
+      const q = updateLayer(p, b, { opacity: 0.5 });
+      expect(mergeDownBlocker(q, b)).toMatch(/see-through/);
+      expect(mergeDown(q, b)).toBe(q);
+    });
+    test('upper layer has erase items', () => {
+      const { p, b } = two();
+      const q = appendItem(p, b, erase);
+      expect(mergeDownBlocker(q, b)).toMatch(/erased/);
+      expect(mergeDown(q, b)).toBe(q);
+    });
+    test('lower layer see-through', () => {
+      const { p, a, b } = two();
+      const q = updateLayer(p, a, { opacity: 0.99 });
+      expect(mergeDownBlocker(q, b)).toMatch(/see-through/);
+      expect(mergeDown(q, b)).toBe(q);
+    });
+    test('lower layer hidden', () => {
+      const { p, a, b } = two();
+      const q = updateLayer(p, a, { visible: false });
+      expect(mergeDownBlocker(q, b)).toMatch(/hidden/);
+      expect(mergeDown(q, b)).toBe(q);
+    });
+    test('erase items on the lower layer are fine (they only cut what is below them)', () => {
+      const { p, a, b } = two();
+      const q = appendItem(p, a, erase);
+      expect(mergeDownBlocker(q, b)).toBeNull();
+      expect((mergeDown(q, b).layers[0] as DrawingLayer).items.map((i) => i.id)).toEqual(['1', 'e', '2']);
+    });
   });
   test('updateLayer patches', () => {
     const p = base();
