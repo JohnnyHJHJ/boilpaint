@@ -1,0 +1,56 @@
+import { describe, expect, test } from 'vitest';
+import { hexToRgb, hsvToRgb, pushRecent, rgbToHex, rgbToHsv } from '../../src/ui/palette-panel';
+import { DEFAULT_SETTINGS, SETTINGS_KEY, loadSettings, sizeToSlider, sliderToSize } from '../../src/ui/tools';
+
+const mem = (v: string | null) => ({ getItem: (k: string) => (k === SETTINGS_KEY ? v : null) });
+
+describe('size slider', () => {
+  test('ends map to 1 and 200', () => {
+    expect(sliderToSize(0)).toBe(1);
+    expect(sliderToSize(1000)).toBe(200);
+  });
+  test('small sizes get most of the travel', () => {
+    expect(sliderToSize(250)).toBeLessThanOrEqual(14);
+    expect(sliderToSize(500)).toBeLessThanOrEqual(51);
+  });
+  test('round-trips every size', () => {
+    for (let s = 1; s <= 200; s++) expect(sliderToSize(sizeToSlider(s))).toBe(s);
+  });
+});
+
+describe('brush settings', () => {
+  test('defaults per brush', () => {
+    const s = loadSettings(mem(null));
+    expect(s).toEqual(DEFAULT_SETTINGS);
+    expect(s.marker).toEqual({ size: 24, opacity: 0.6, boil: { type: 'boil', strength: 30 } });
+    expect(s.pixel.boil).toEqual({ type: 'boil', strength: 40 });
+    expect(s.spray.boil).toEqual({ type: 'sparkle', strength: 50 });
+    expect(s.eraser.size).toBe(30);
+  });
+  test('saved values are clamped and bad ones fall back', () => {
+    const s = loadSettings(mem(JSON.stringify({ pen: { size: 999, opacity: 0.5, boil: { type: 'glow', strength: 70 } }, pencil: { boil: { type: 'wobble' } } })));
+    expect(s.pen).toEqual({ size: 200, opacity: 0.5, boil: { type: 'glow', strength: 70 } });
+    expect(s.pencil.boil).toEqual(DEFAULT_SETTINGS.pencil.boil);
+  });
+  test('corrupt storage gives defaults', () => {
+    expect(loadSettings(mem('{nope'))).toEqual(DEFAULT_SETTINGS);
+  });
+});
+
+describe('colors', () => {
+  test('hex/rgb/hsv round-trip', () => {
+    for (const hex of ['#ff0000', '#3a86e0', '#000000', '#ffffff', '#7340c0']) {
+      const rgb = hexToRgb(hex);
+      expect(rgbToHex(...rgb)).toBe(hex);
+      expect(rgbToHex(...hsvToRgb(...rgbToHsv(...rgb)))).toBe(hex);
+    }
+  });
+  test('recent list: newest first, unique, capped at 8', () => {
+    let list: string[] = [];
+    for (const c of ['#111111', '#222222', '#111111']) list = pushRecent(list, c);
+    expect(list).toEqual(['#111111', '#222222']);
+    for (let i = 0; i < 10; i++) list = pushRecent(list, '#00000' + i);
+    expect(list).toHaveLength(8);
+    expect(list[0]).toBe('#000009');
+  });
+});

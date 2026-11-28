@@ -1,0 +1,206 @@
+import type { BoilSetting, BoilType, BrushId } from '../model/types';
+import type { StrokeItem } from '../model/types';
+import { drawItem, type AssetCache } from '../render/brushes';
+import { ICONS } from './icons';
+
+export type ToolId = BrushId | 'eraser' | 'fill' | 'eyedropper' | 'shape' | 'select';
+export type ShapeKind = 'line' | 'rect' | 'ellipse';
+export interface BrushSettings { size: number; opacity: number; boil: BoilSetting }
+export type SettingsKey = BrushId | 'eraser';
+export type AllSettings = Record<SettingsKey, BrushSettings>;
+
+export const BRUSHES: BrushId[] = ['pencil', 'pen', 'marker', 'crayon', 'spray', 'pixel'];
+export const RAIL_TOOLS: ToolId[] = [...BRUSHES, 'eraser', 'fill', 'eyedropper', 'shape'];
+export const BOIL_TYPES: BoilType[] = ['boil', 'shimmer', 'sparkle', 'glow', 'none'];
+export const SETTINGS_KEY = 'boilpaint.brushes.v1';
+export const MIN_SIZE = 1;
+export const MAX_SIZE = 200;
+const SLIDER_STEPS = 1000;
+
+const LABELS: Record<ToolId, string> = {
+  pencil: 'Pencil', pen: 'Pen', marker: 'Marker', crayon: 'Crayon', spray: 'Spray', pixel: 'Pixel',
+  eraser: 'Eraser', fill: 'Fill', eyedropper: 'Eyedropper', shape: 'Shapes', select: 'Select',
+};
+const BOIL_LABELS: Record<BoilType, string> = { boil: 'Boil', shimmer: 'Shimmer', sparkle: 'Sparkle', glow: 'Glow', none: 'None' };
+
+export const DEFAULT_SETTINGS: AllSettings = {
+  pencil: { size: 4, opacity: 1, boil: { type: 'boil', strength: 50 } },
+  pen: { size: 6, opacity: 1, boil: { type: 'boil', strength: 50 } },
+  marker: { size: 24, opacity: 0.6, boil: { type: 'boil', strength: 30 } },
+  crayon: { size: 16, opacity: 1, boil: { type: 'boil', strength: 50 } },
+  spray: { size: 40, opacity: 1, boil: { type: 'sparkle', strength: 50 } },
+  pixel: { size: 8, opacity: 1, boil: { type: 'boil', strength: 40 } },
+  eraser: { size: 30, opacity: 1, boil: { type: 'none', strength: 0 } },
+};
+
+export const isBrush = (t: ToolId): t is BrushId => (BRUSHES as string[]).includes(t);
+export const toolLabel = (t: ToolId) => LABELS[t];
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+export const clampSize = (s: number) => clamp(Math.round(Number.isFinite(s) ? s : MIN_SIZE), MIN_SIZE, MAX_SIZE);
+
+/** Slider position (0..1000) -> size, quadratic so the small sizes get most of the travel. */
+export function sliderToSize(v: number): number {
+  const t = clamp(v, 0, SLIDER_STEPS) / SLIDER_STEPS;
+  return clampSize(MIN_SIZE + (MAX_SIZE - MIN_SIZE) * t * t);
+}
+export function sizeToSlider(size: number): number {
+  return Math.round(Math.sqrt((clampSize(size) - MIN_SIZE) / (MAX_SIZE - MIN_SIZE)) * SLIDER_STEPS);
+}
+
+function validBoil(b: unknown, fallback: BoilSetting): BoilSetting {
+  const o = b as Partial<BoilSetting> | undefined;
+  if (!o || !BOIL_TYPES.includes(o.type as BoilType) || typeof o.strength !== 'number') return { ...fallback };
+  return { type: o.type as BoilType, strength: clamp(Math.round(o.strength), 0, 100) };
+}
+
+/** Load per-brush settings, falling back to defaults for anything missing or malformed. */
+export function loadSettings(storage: Pick<Storage, 'getItem'> | null = safeStorage()): AllSettings {
+  let saved: Record<string, Partial<BrushSettings>> = {};
+  try { saved = JSON.parse(storage?.getItem(SETTINGS_KEY) ?? '{}') ?? {}; } catch { saved = {}; }
+  const out = {} as AllSettings;
+  for (const key of Object.keys(DEFAULT_SETTINGS) as SettingsKey[]) {
+    const d = DEFAULT_SETTINGS[key], s = saved[key] ?? {};
+    out[key] = {
+      size: typeof s.size === 'number' ? clampSize(s.size) : d.size,
+      opacity: typeof s.opacity === 'number' ? clamp(s.opacity, 0.01, 1) : d.opacity,
+      boil: validBoil(s.boil, d.boil),
+    };
+  }
+  return out;
+}
+
+export function saveSettings(s: AllSettings, storage: Pick<Storage, 'setItem'> | null = safeStorage()): void {
+  try { storage?.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* quota or private mode: settings just don't persist */ }
+}
+
+export function safeStorage(): Storage | null {
+  try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; }
+}
+
+// ---------- DOM ----------
+
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+export function iconButton(icon: keyof typeof ICONS, label: string, cls = 'bp-btn'): HTMLButtonElement {
+  const b = el('button', cls);
+  b.type = 'button';
+  b.innerHTML = ICONS[icon];
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  return b;
+}
+
+/** The left tool rail. Tapping a tool selects it; tapping the active tool calls onReselect (opens its popover). */
+export function buildRail(onPick: (t: ToolId, btn: HTMLElement) => void): { root: HTMLElement; setActive(t: ToolId): void } {
+  const root = el('nav', 'bp-rail');
+  const buttons = new Map<ToolId, HTMLButtonElement>();
+  for (const t of RAIL_TOOLS) {
+    const b = iconButton(t, LABELS[t], 'bp-tool');
+    b.dataset.tool = t;
+    b.addEventListener('click', () => onPick(t, b));
+    if (t === 'eraser') root.appendChild(el('div', 'bp-rail-gap'));
+    buttons.set(t, b);
+    root.appendChild(b);
+  }
+  return {
+    root,
+    setActive(t) { for (const [id, b] of buttons) b.classList.toggle('active', id === t); },
+  };
+}
+
+function slider(label: string, min: number, max: number, value: number, onInput: (v: number) => void): { row: HTMLElement; input: HTMLInputElement; out: HTMLElement } {
+  const row = el('label', 'bp-row');
+  row.appendChild(el('span', 'bp-row-label', label));
+  const input = el('input', 'bp-range');
+  input.type = 'range';
+  input.min = String(min); input.max = String(max); input.value = String(value);
+  input.addEventListener('input', () => onInput(+input.value));
+  row.appendChild(input);
+  const out = el('span', 'bp-row-value');
+  row.appendChild(out);
+  return { row, input, out };
+}
+
+export function chips<T extends string>(options: T[], labels: Record<T, string>, value: T, onPick: (v: T) => void): HTMLElement {
+  const wrap = el('div', 'bp-chips');
+  const all: HTMLButtonElement[] = [];
+  for (const o of options) {
+    const c = el('button', 'bp-chip', labels[o]);
+    c.type = 'button';
+    c.classList.toggle('on', o === value);
+    c.addEventListener('click', () => { all.forEach((x) => x.classList.toggle('on', x === c)); onPick(o); });
+    all.push(c);
+    wrap.appendChild(c);
+  }
+  return wrap;
+}
+
+const NO_ASSETS: AssetCache = { get: () => undefined };
+
+/** A small still (unboiled) sample squiggle of the brush, drawn with the real brush code. */
+function preview(brush: BrushId | 'eraser', s: BrushSettings, color: string): HTMLCanvasElement {
+  const dpr = window.devicePixelRatio || 1;
+  const W = 232, H = 56;
+  const c = el('canvas', 'bp-preview');
+  c.width = Math.round(W * dpr); c.height = Math.round(H * dpr);
+  const draw = () => {
+    const g = c.getContext('2d')!;
+    g.clearRect(0, 0, c.width, c.height);
+    const size = Math.min(s.size, 44);
+    const pts: number[] = [];
+    for (let i = 0; i <= 40; i++) pts.push(24 + (i / 40) * (W - 48), H / 2 + Math.sin(i / 40 * Math.PI * 2) * Math.max(2, (H - size) / 2 - 4));
+    const item: StrokeItem = {
+      id: 'preview', kind: 'stroke', brush: brush === 'eraser' ? 'pen' : brush, color: brush === 'eraser' ? '#c9ccd6' : color,
+      size, opacity: s.opacity, points: pts, boil: s.boil, seed: 7, transform: [dpr, 0, 0, dpr, 0, 0],
+    };
+    drawItem(g as unknown as OffscreenCanvasRenderingContext2D, item, NO_ASSETS);
+  };
+  draw();
+  (c as HTMLCanvasElement & { redraw?: () => void }).redraw = draw;
+  return c;
+}
+
+/** Settings popover body for a brush (size, opacity, boil type, strength) or the eraser (size only). */
+export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: string, onChange: () => void): HTMLElement {
+  const root = el('div', 'bp-panel');
+  const head = el('div', 'bp-panel-title', LABELS[brush]);
+  root.appendChild(head);
+  const pv = preview(brush, s, color) as HTMLCanvasElement & { redraw(): void };
+  root.appendChild(pv);
+  const changed = () => { pv.redraw(); onChange(); };
+
+  const size = slider('Size', 0, SLIDER_STEPS, sizeToSlider(s.size), (v) => { s.size = sliderToSize(v); num.value = String(s.size); changed(); });
+  const num = el('input', 'bp-num');
+  num.type = 'number'; num.min = String(MIN_SIZE); num.max = String(MAX_SIZE); num.step = '1'; num.inputMode = 'numeric';
+  num.value = String(s.size);
+  num.addEventListener('change', () => { s.size = clampSize(+num.value); num.value = String(s.size); size.input.value = String(sizeToSlider(s.size)); changed(); });
+  size.out.replaceWith(num);
+  root.appendChild(size.row);
+  if (brush === 'eraser') return root;
+
+  const op = slider('Opacity', 1, 100, Math.round(s.opacity * 100), (v) => { s.opacity = v / 100; op.out.textContent = v + '%'; changed(); });
+  op.out.textContent = Math.round(s.opacity * 100) + '%';
+  root.appendChild(op.row);
+
+  root.appendChild(el('div', 'bp-row-label bp-sub', 'Boil'));
+  root.appendChild(chips(BOIL_TYPES, BOIL_LABELS, s.boil.type, (t) => {
+    s.boil = { ...s.boil, type: t };
+    strength.row.classList.toggle('off', t === 'none');
+    changed();
+  }));
+  const strength = slider('Strength', 0, 100, s.boil.strength, (v) => { s.boil = { ...s.boil, strength: v }; strength.out.textContent = String(v); changed(); });
+  strength.out.textContent = String(s.boil.strength);
+  strength.row.classList.toggle('off', s.boil.type === 'none');
+  root.appendChild(strength.row);
+  return root;
+}
+
+export const SHAPE_LABELS: Record<ShapeKind, string> = { line: 'Line', rect: 'Rect', ellipse: 'Ellipse' };
+export const BRUSH_LABELS = Object.fromEntries(BRUSHES.map((b) => [b, LABELS[b]])) as Record<BrushId, string>;
+
