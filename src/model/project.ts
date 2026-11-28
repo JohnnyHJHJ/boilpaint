@@ -1,3 +1,4 @@
+import { fitImageSize } from './presets';
 import { DEFAULT_TIMING } from './timing';
 import type { DrawingLayer, ImageLayer, Item, Layer, Project } from './types';
 
@@ -34,7 +35,18 @@ export function addDrawingLayer(p: Project, aboveId?: string): Project {
 
 export function addImageLayer(p: Project, layer: Omit<ImageLayer, 'id' | 'kind'>): Project {
   const l: ImageLayer = { ...layer, id: newId(), kind: 'image' };
-  return touch({ ...p, layers: [...p.layers, l], activeLayerId: l.id });
+  const at = p.layers.findIndex((x) => x.id === p.activeLayerId);
+  const index = at < 0 ? p.layers.length : at + 1;
+  return touch({ ...p, layers: [...p.layers.slice(0, index), l, ...p.layers.slice(index)], activeLayerId: l.id });
+}
+
+/** A new image layer for a picture of iw x ih (already stored as `assetId`), fitted and centered on the canvas. */
+export function imageLayerFor(p: Project, iw: number, ih: number, assetId: string): Omit<ImageLayer, 'id' | 'kind'> {
+  const [w, h] = fitImageSize(iw, ih, p.width, p.height);
+  return {
+    name: `Image ${p.layers.filter((l) => l.kind === 'image').length + 1}`, visible: true, opacity: 1, asset: assetId, w, h,
+    transform: [1, 0, 0, 1, (p.width - w) / 2, (p.height - h) / 2], boil: { type: 'boil', strength: 50 }, posterize: 0,
+  };
 }
 
 export function removeLayer(p: Project, id: string): Project {

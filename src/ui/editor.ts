@@ -2,7 +2,7 @@ import { GestureTracker } from '../input/gestures';
 import { PenTracker } from '../input/pointer';
 import { floodFill } from '../model/flood';
 import { History } from '../model/history';
-import { appendItem, getLayer, newId } from '../model/project';
+import { addImageLayer, appendItem, getLayer, newId } from '../model/project';
 import { boilFrameAt } from '../model/timing';
 import {
   IDENTITY, type BrushId, type EraseItem, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
@@ -11,6 +11,8 @@ import { decodeBitmap } from '../render/assets';
 import { drawItem, type AssetCache } from '../render/brushes';
 import { Compositor } from '../render/compositor';
 import { canvasToScreen, fitView, zoomAround, type View } from '../render/view';
+import { importImage } from './import-image';
+import { MAX_LAYERS, openLayersPanel } from './layers-panel';
 import { buildPalette, rgbToHex } from './palette-panel';
 import { LiveStroke } from './live-stroke';
 import { Popover } from './popover';
@@ -108,11 +110,13 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   updateUndo();
 
   // ---------- project changes ----------
+  let refreshLayers: (() => void) | null = null;
   function changed(): void {
     deps.onChange(p);
     compositor.setProject(p, deps.assets);
     dirty = true;
     updateUndo();
+    refreshLayers?.();
   }
 
   function commitProject(next: Project): void {
@@ -247,8 +251,36 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   });
   undoBtn.addEventListener('click', undo);
   redoBtn.addEventListener('click', redo);
-  layersBtn.addEventListener('click', () => say('Layers are coming soon'));
-  imageBtn.addEventListener('click', () => say('Image import is coming soon'));
+  layersBtn.addEventListener('click', () => {
+    if (popover.isFor(layersBtn)) { popover.close(); return; }
+    refreshLayers = openLayersPanel(layersBtn, {
+      popover, assets: deps.assets, project: () => p, commit: commitProject,
+      activate: (id) => { if (id !== p.activeLayerId) { p = { ...p, activeLayerId: id }; changed(); } },
+    });
+  });
+  const fileInput = el('input');
+  fileInput.type = 'file'; fileInput.accept = 'image/*';
+  fileInput.addEventListener('change', () => {
+    const f = fileInput.files?.[0];
+    fileInput.value = '';
+    if (f) void importFile(f);
+  });
+  async function importFile(f: Blob): Promise<void> {
+    try {
+      const layer = await importImage(f, p, deps.assets);
+      if (closed) return;
+      if (p.layers.length >= MAX_LAYERS) { say('Layer limit reached'); return; }
+      commitProject(addImageLayer(p, layer));
+    } catch (err) {
+      console.error('import failed', err);
+      say('That picture did not open');
+    }
+  }
+  imageBtn.addEventListener('click', () => {
+    popover.close();
+    if (p.layers.length >= MAX_LAYERS) { say(`Layer limit reached (${MAX_LAYERS})`); return; }
+    fileInput.click();
+  });
   exportBtn.addEventListener('click', () => say('Export is coming soon'));
 
   const onKey = (e: KeyboardEvent) => {
@@ -271,7 +303,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     dismissPress = performance.now() - popover.dismissedAt < 100;
     popover.close();
     const drawing = route === 'erase' || isBrush(tool) || tool === 'shape' || tool === 'fill';
-    if (drawing && !activeDrawingLayer()) { say('Pick a drawing layer to draw on'); return; }
+    if (drawing && !activeDrawingLayer()) { say('Pick a drawing layer to draw'); return; }
     if (route === 'erase') {
       const item: EraseItem = { id: newId(), kind: 'erase', size: settings.eraser.size, points: [r2(x), r2(y)], transform: IDENTITY };
       // Preview the eraser as background-colored ink sharing the item's points; the real cut happens on lift.

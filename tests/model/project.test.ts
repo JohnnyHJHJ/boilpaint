@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   addDrawingLayer, addImageLayer, appendItem, createProject, duplicateLayer, getLayer, mergeDown,
-  moveLayer, newId, removeItems, removeLayer, updateItems, updateLayer,
+  imageLayerFor, moveLayer, newId, removeItems, removeLayer, updateItems, updateLayer,
 } from '../../src/model/project';
 import { DEFAULT_TIMING } from '../../src/model/timing';
 import { IDENTITY, type DrawingLayer, type StrokeItem } from '../../src/model/types';
@@ -133,5 +133,21 @@ describe('items', () => {
   test('content ops bump updatedAt', () => {
     const p = { ...base(), updatedAt: 0 };
     expect(appendItem(p, p.layers[0].id, st('1')).updatedAt).toBeGreaterThan(0);
+  });
+
+  test('imported 4000x3000 into 1080x1920 project is 1080x810 and centered', () => {
+    const p = createProject({ name: 'T', width: 1080, height: 1920, background: '#fff' });
+    const l = imageLayerFor(p, 4000, 3000, 'asset1');
+    expect([l.w, l.h]).toEqual([1080, 810]);
+    expect(l.transform).toEqual([1, 0, 0, 1, 0, (1920 - 810) / 2]);
+    expect(l).toMatchObject({ asset: 'asset1', name: 'Image 1', visible: true, opacity: 1, posterize: 0, boil: { type: 'boil', strength: 50 } });
+  });
+  test('addImageLayer goes above the active layer', () => {
+    const p0 = addDrawingLayer(base());
+    const lower = { ...p0, activeLayerId: p0.layers[0].id };
+    const p = addImageLayer(lower, img);
+    expect(p.layers[1].kind).toBe('image');
+    expect(p.layers).toHaveLength(3);
+    expect(p.activeLayerId).toBe(p.layers[1].id);
   });
 });

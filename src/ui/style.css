@@ -178,3 +178,29 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
   .bp-rail { padding: 8px 6px; transform: translateY(-44%); }
   .bp-palette { top: 72px; }
 }
+
+/* ---- layers panel ---- */
+.bp-layers { width: 320px; max-height: min(72vh, 600px); overflow-y: auto; }
+.bp-lay-list { display: flex; flex-direction: column; gap: 6px; }
+.bp-lay-row {
+  display: grid; grid-template-columns: 22px 44px 1fr auto; align-items: center; gap: 8px; padding: 6px 8px 6px 4px;
+  border-radius: 12px; background: #f6f5fb; cursor: pointer; position: relative;
+}
+.bp-lay-row.active { background: #e6e1fb; box-shadow: inset 0 0 0 2px var(--bp-accent); }
+.bp-lay-row.hidden .bp-lay-thumb, .bp-lay-row.hidden .bp-lay-name { opacity: 0.4; }
+.bp-lay-row.dragging { z-index: 2; box-shadow: var(--bp-shadow); transition: none; }
+.bp-lay-row:not(.dragging) { transition: transform 0.12s ease; }
+.bp-lay-handle { touch-action: none; cursor: grab; text-align: center; font-weight: 800; color: var(--bp-soft); letter-spacing: -2px; padding: 10px 0; user-select: none; }
+.bp-lay-thumb { width: 44px; height: 44px; border-radius: 8px; background: #fff; box-shadow: inset 0 0 0 1.5px rgba(43, 40, 64, 0.15); }
+.bp-lay-mid { min-width: 0; display: flex; flex-direction: column; gap: 0; }
+.bp-lay-name { font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bp-lay-input { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; padding: 2px 6px; border: 2px solid var(--bp-accent); border-radius: 8px; }
+.bp-lay-op { height: 22px; margin: 0; }
+.bp-lay-eye { border: 0; border-radius: 999px; padding: 6px 10px; background: #fff; font-size: 13px; font-weight: 700; cursor: pointer; color: var(--bp-ink); }
+.bp-lay-eye.off { background: #d9d6e6; color: var(--bp-soft); }
+.bp-lay-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.bp-lay-btn { border: 0; border-radius: 999px; padding: 8px 12px; background: #f1eff8; font-size: 14px; font-weight: 700; cursor: pointer; color: var(--bp-ink); touch-action: manipulation; }
+.bp-lay-btn.danger { color: #c0334d; }
+.bp-lay-btn:disabled { opacity: 0.35; cursor: default; }
+.bp-lay-ask { font-weight: 800; font-size: 15px; margin-right: 4px; }
+.bp-lay-extra { display: flex; flex-direction: column; gap: 8px; }
