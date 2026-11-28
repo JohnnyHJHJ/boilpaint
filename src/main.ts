@@ -2,7 +2,7 @@ import './ui/style.css';
 import type { Project } from './model/types';
 import { Autosaver, getAssets, loadProject, openDb, putAsset, requestPersistence, saveProject } from './storage/db';
 import { saveBoilFile } from './storage/file';
-import { makeThumb } from './storage/thumb';
+import { idleThumbDue, makeThumb } from './storage/thumb';
 import { decodeBitmap } from './render/assets';
 import { openEditor, type EditorAssets, type EditorDeps } from './ui/editor';
 import { button, fileName, modal, openProjectsScreen } from './ui/projects';
@@ -10,7 +10,6 @@ import { saveOrShare } from './ui/share';
 import { el } from './ui/tools';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
-const THUMB_EVERY_MS = 15000;
 const BANNER_TEXT = "Can't save — storage is full or blocked. Save a .boil file to keep your work.";
 
 let storageOk = true; // false: IndexedDB is unavailable and drawings live in memory only
@@ -104,7 +103,7 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
   screen = null;
 
   let latest = initial;
-  let thumbAt = 0, thumbDirty = true, ending = false;
+  let thumbAt = 0, thumbDirty = true, thumbBusy = false, changes = 0, lastActivity = 0, ending = false;
   rescue = { project: () => latest, blobs };
   if (!storageOk) saveFailed();
   const assets: EditorAssets = {
@@ -122,30 +121,47 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
     saveWorked,
   );
   const flush = () => { void saver.flush(); };
-  const onVis = () => { if (document.visibilityState === 'hidden') flush(); };
-  document.addEventListener('visibilitychange', onVis);
-  window.addEventListener('pagehide', flush);
 
+  /** Saves the newest project with a fresh thumbnail (drawn small with Canvas 2D: cheap, no GL). */
   async function saveWithThumb(): Promise<void> {
+    const seen = changes;
     const t = await makeThumb(latest, assets);
     thumbAt = Date.now();
-    thumbDirty = false;
+    if (changes === seen) thumbDirty = false; // an edit made while drawing it still wants a newer one
     if (storageOk) await saveProject(latest, t);
   }
+  const thumbNow = () => {
+    if (thumbBusy || !thumbDirty) return;
+    thumbBusy = true;
+    void saveWithThumb().then(saveWorked, (e) => { console.error(e); saveFailed(); }).finally(() => { thumbBusy = false; });
+  };
+  const onVis = () => {
+    if (document.visibilityState !== 'hidden') return;
+    flush();
+    if (!ending) thumbNow();
+  };
+  document.addEventListener('visibilitychange', onVis);
+  window.addEventListener('pagehide', flush);
+  // Thumbnails wait for a pause in drawing (never mid-stroke): no pen or touch for THUMB_IDLE_MS, at most every THUMB_MIN_GAP_MS.
+  const noteActivity = () => { lastActivity = Date.now(); };
+  const activityEvents = ['pointerdown', 'pointermove', 'pointerup'] as const;
+  for (const t of activityEvents) document.addEventListener(t, noteActivity, { capture: true, passive: true });
   const thumbTimer = window.setInterval(() => {
-    if (thumbDirty && !ending && Date.now() - thumbAt >= THUMB_EVERY_MS) {
-      void saveWithThumb().then(saveWorked, (e) => { console.error(e); saveFailed(); });
-    }
-  }, THUMB_EVERY_MS);
+    if (!ending && idleThumbDue({ dirty: thumbDirty, now: Date.now(), lastActivity, thumbAt })) thumbNow();
+  }, 1000);
+  const stopTimers = () => {
+    clearInterval(thumbTimer);
+    for (const t of activityEvents) document.removeEventListener(t, noteActivity, { capture: true });
+    document.removeEventListener('visibilitychange', onVis);
+    window.removeEventListener('pagehide', flush);
+  };
 
   let editor: { close(): void } | null = null;
   const end = async () => {
     if (ending) return;
     ending = true;
     editor?.close(); // commits a pending selection through onChange first
-    clearInterval(thumbTimer);
-    document.removeEventListener('visibilitychange', onVis);
-    window.removeEventListener('pagehide', flush);
+    stopTimers();
     try {
       await saver.flush();
       await saveWithThumb();
@@ -163,7 +179,7 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
 
   const opts: EditorDeps = {
     assets,
-    onChange: (p) => { latest = p; thumbDirty = true; saver.schedule(p); },
+    onChange: (p) => { latest = p; thumbDirty = true; changes++; saver.schedule(p); },
     onBack: () => {
       const leave = () => void end().then(() => { session = null; showProjects(); });
       if (storageOk || !hasContent(latest)) { leave(); return; }
@@ -185,9 +201,7 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
     // Graphics unavailable (no WebGL2, context limit, canvas over the GPU limit): back to the projects, nothing left running.
     console.error('editor failed to open', e);
     ending = true;
-    clearInterval(thumbTimer);
-    document.removeEventListener('visibilitychange', onVis);
-    window.removeEventListener('pagehide', flush);
+    stopTimers();
     saver.dispose();
     for (const b of bitmaps.values()) b.close();
     rescue = null;
