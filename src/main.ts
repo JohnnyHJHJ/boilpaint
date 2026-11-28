@@ -30,7 +30,7 @@ bannerBtn.addEventListener('click', () => {
   const r = rescue;
   if (!r) return;
   const p = r.project();
-  void saveBoilFile(p, r.blobs).then((b) => saveOrShare(b, fileName(p.name))).catch((e) => console.error('rescue save failed', e));
+  void saveBoilFile(p, r.blobs).then((b) => saveOrShare(b, fileName(p.name))).catch((e) => { console.error('rescue save failed', e); say("Couldn't save the file."); });
 });
 banner.append(bannerText, bannerBtn);
 document.body.appendChild(banner);

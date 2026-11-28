@@ -1,6 +1,7 @@
 /**
  * Hand a file to the user: the share sheet where files can be shared (Galaxy Tab), else a download.
- * Resolves true when shared or the download was triggered, false when the share sheet was cancelled; real errors reject.
+ * Resolves true when shared or the download was triggered, false when the share sheet was cancelled.
+ * Any other share error (e.g. NotAllowedError) falls back to the download; only a failed download rejects.
  */
 export async function saveOrShare(blob: Blob, filename: string): Promise<boolean> {
   const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
@@ -10,7 +11,7 @@ export async function saveOrShare(blob: Blob, filename: string): Promise<boolean
       return true;
     } catch (e) {
       if ((e as DOMException)?.name === 'AbortError') return false; // the sheet was closed on purpose
-      throw e;
+      console.warn('share failed, downloading instead', e);
     }
   }
   const url = URL.createObjectURL(blob);
