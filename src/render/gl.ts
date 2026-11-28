@@ -66,13 +66,53 @@ export function createImageTexture(gl: GL): WebGLTexture {
   return tex;
 }
 
-/** Upload with premultiplied alpha, rows top-down (texel row 0 = image top row). */
-export function uploadImage(gl: GL, tex: WebGLTexture, src: TexImageSource): void {
+/** An immutable RGBA8 w×h texture, refilled with uploadSub (no reallocation per upload). */
+export function createCanvasTexture(gl: GL, w: number, h: number): WebGLTexture {
+  const tex = gl.createTexture()!;
   gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+  setSampling(gl, gl.LINEAR);
+  return tex;
+}
+
+function setUnpack(gl: GL): void {
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
   gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+}
+
+/**
+ * Upload a canvas (2D canvas / OffscreenCanvas) with premultiplied alpha, rows top-down
+ * (texel row 0 = image top row). The unpack flags are honored for canvas sources.
+ * Do NOT pass an ImageBitmap here: WebGL ignores the unpack flags for bitmaps (their
+ * createImageBitmap options decide) — use uploadBitmap.
+ */
+export function uploadImage(gl: GL, tex: WebGLTexture, src: OffscreenCanvas | HTMLCanvasElement): void {
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  setUnpack(gl);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+}
+
+/** Refill a texture made by createCanvasTexture with a same-size canvas (texSubImage2D, no reallocation). */
+export function uploadSub(gl: GL, tex: WebGLTexture, src: OffscreenCanvas | HTMLCanvasElement): void {
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  setUnpack(gl);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
+}
+
+/**
+ * Upload an ImageBitmap as premultiplied, top-down texels regardless of how the bitmap was decoded.
+ * Contract: assets should come from decodeBitmap (premultiplied, no colorspace conversion, no orientation
+ * change), but because WebGL ignores UNPACK_* flags for bitmaps and createImageBitmap's 'default' options are
+ * implementation-defined, we don't rely on it: the bitmap is drawn into a 2D canvas (which composites any
+ * bitmap correctly) and that canvas is uploaded with UNPACK_PREMULTIPLY_ALPHA = true. One copy per asset,
+ * done once per asset id.
+ */
+export function uploadBitmap(gl: GL, tex: WebGLTexture, bmp: ImageBitmap): void {
+  const c = new OffscreenCanvas(Math.max(1, bmp.width), Math.max(1, bmp.height));
+  const g = c.getContext('2d')!;
+  g.drawImage(bmp, 0, 0);
+  uploadImage(gl, tex, c);
 }
 
 export interface Target { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number; levels: number }

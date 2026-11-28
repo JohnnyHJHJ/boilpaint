@@ -1,6 +1,7 @@
 import { boilFrameAt } from '../model/timing';
 import { IDENTITY, type BoilType, type DrawingLayer, type ImageLayer, type Mat2D, type Project, type StrokeItem, type Timing } from '../model/types';
 import type { AssetCache } from '../render/brushes';
+import { decodeBitmap } from '../render/assets';
 import { Compositor } from '../render/compositor';
 import { canvasToScreen, fitView, type View } from '../render/view';
 
@@ -30,8 +31,20 @@ async function makeImage(): Promise<ImageBitmap> {
   g.fillStyle = rg; g.fillRect(0, 0, 600, 380);
   g.fillStyle = '#073b4c'; g.beginPath(); g.arc(430, 220, 90, 0, Math.PI * 2); g.fill();
   g.strokeStyle = '#fff'; g.lineWidth = 10; g.strokeRect(60, 260, 180, 80);
-  return createImageBitmap(c);
+  return decodeBitmap(await c.convertToBlob());
 }
+
+/** A 200x200 image: transparent, with a 50%-alpha red square (40..160) in the middle. */
+async function makeHalfAlpha(): Promise<ImageBitmap> {
+  const c = new OffscreenCanvas(200, 200);
+  const g = c.getContext('2d')!;
+  g.fillStyle = 'rgba(255, 0, 0, 0.5)';
+  g.fillRect(40, 40, 120, 120);
+  return decodeBitmap(await c.convertToBlob());
+}
+
+/** Where the half-alpha layer sits on the canvas (identity scale). */
+const HALF_AT: [number, number] = [860, 1130];
 
 function buildProject(strength: number, timing: Timing): Project {
   const items: StrokeItem[] = TYPES.map((type, i) => ({
@@ -45,15 +58,20 @@ function buildProject(strength: number, timing: Timing): Project {
     kind: 'image', id: 'img', name: 'Image', visible: true, opacity: 1, asset: 'img', w: 600, h: 380, transform: tf,
     boil: { type: 'boil', strength }, posterize: 6,
   };
+  const half: ImageLayer = {
+    kind: 'image', id: 'half', name: 'Half alpha', visible: true, opacity: 1, asset: 'half', w: 200, h: 200,
+    transform: [1, 0, 0, 1, HALF_AT[0], HALF_AT[1]], boil: { type: 'boil', strength }, posterize: 0,
+  };
   return {
     id: 'dev', name: 'Boil dev', width: W, height: H, background: '#fbf7ee', timing,
-    layers: [image, strokes], activeLayerId: 'strokes', createdAt: 0, updatedAt: 0,
+    layers: [image, half, strokes], activeLayerId: 'strokes', createdAt: 0, updatedAt: 0,
   };
 }
 
 async function main() {
   const bmp = await makeImage();
-  const assets: AssetCache = { get: (id) => (id === 'img' ? bmp : undefined) };
+  const halfBmp = await makeHalfAlpha();
+  const assets: AssetCache = { get: (id) => (id === 'img' ? bmp : id === 'half' ? halfBmp : undefined) };
   const canvas = document.getElementById('c') as HTMLCanvasElement;
   const wrap = document.getElementById('wrap')!;
   const comp = new Compositor(canvas);
@@ -113,6 +131,14 @@ async function main() {
     setView: (v: View | null) => { override = v; },
     show: (bf: number) => { paused = true; comp.render(bf, override ?? view); },
     readAt: (bf: number, x: number, y: number) => { comp.render(bf, override ?? view); return comp.readPixel(x, y); },
+    /** 50%-alpha red over the background: expect about (253,124,119,255) at the square's center on every frame. */
+    checkHalfAlpha: () => {
+      const bg = [251, 247, 238];
+      const expected = [Math.round((255 + bg[0]) / 2), Math.round(bg[1] / 2), Math.round(bg[2] / 2), 255];
+      const got = [0, 1, 2].map((bf) => { comp.render(bf, override ?? view); return comp.readPixel(HALF_AT[0] + 100, HALF_AT[1] + 100); });
+      const ok = got.every((px) => px.every((v, i) => Math.abs(v - expected[i]) <= 2));
+      return { ok, expected, got };
+    },
   };
 }
 
