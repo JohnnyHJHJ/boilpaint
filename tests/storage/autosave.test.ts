@@ -1,0 +1,32 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { createProject } from '../../src/model/project';
+import { Autosaver } from '../../src/storage/db';
+
+const mk = (n: string) => createProject({ name: n, width: 100, height: 100, background: '#fff' });
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+test('Autosaver debounces to one save', async () => {
+  const save = vi.fn(async () => {});
+  const a = new Autosaver(save, 800);
+  a.schedule(mk('1')); vi.advanceTimersByTime(500);
+  a.schedule(mk('2')); vi.advanceTimersByTime(500);
+  const last = mk('3'); a.schedule(last);
+  expect(save).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(800);
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save).toHaveBeenCalledWith(last);
+});
+
+test('Autosaver.flush saves the pending project immediately (synchronously starts the write)', async () => {
+  const save = vi.fn(async () => {});
+  const a = new Autosaver(save, 800);
+  const p = mk('x'); a.schedule(p);
+  const done = a.flush();
+  expect(save).toHaveBeenCalledWith(p); // started before any await
+  await done;
+  vi.advanceTimersByTime(2000);
+  expect(save).toHaveBeenCalledTimes(1);
+  await a.flush();
+  expect(save).toHaveBeenCalledTimes(1);
+});
