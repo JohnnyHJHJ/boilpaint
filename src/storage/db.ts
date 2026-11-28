@@ -84,13 +84,16 @@ export async function getAssets(projectId: string): Promise<Map<string, Blob>> {
   return new Map(keys.map((k, i) => [String(k).slice(projectId.length + 1), vals[i]]));
 }
 
-/** Ask the browser not to evict our data; once, on first launch. */
+/**
+ * Ask the browser not to evict our data. Asked on every launch until it is granted: Chrome decides from
+ * engagement (installed, used often), so a "no" on the first launch often turns into a "yes" later.
+ */
 export async function requestPersistence(): Promise<boolean> {
-  const FLAG = 'boilpaint.persist.asked';
   try {
-    if (localStorage.getItem(FLAG)) return !!(await navigator.storage?.persisted?.());
-    localStorage.setItem(FLAG, '1');
-    return (await navigator.storage?.persist?.()) ?? false;
+    const storage = navigator.storage;
+    if (!storage) return false;
+    if (await storage.persisted?.()) return true;
+    return (await storage.persist?.()) ?? false;
   } catch {
     return false;
   }
