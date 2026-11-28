@@ -292,3 +292,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 .bp-bg.on { box-shadow: inset 0 0 0 2px #fff, 0 0 0 3px var(--bp-ink); }
 .bp-res-row { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
 .bp-res { font-weight: 800; font-variant-numeric: tabular-nums; }
+
+.bp-notice { background: #fff1c9; border: 2px solid #e0b73a; border-radius: 12px; padding: 10px 14px; font-weight: 700; font-size: 14px; margin-bottom: 14px; }
+.bp-savebanner {
+  position: fixed; z-index: 90; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px;
+  max-width: calc(100vw - 32px); padding: 10px 14px; background: #fff1c9; color: var(--bp-ink); border: 3px solid #c0334d; border-radius: 16px;
+  box-shadow: var(--bp-shadow); font: 700 14px ui-rounded, 'Nunito', 'Segoe UI', system-ui, sans-serif;
+}
+.bp-savebanner[hidden] { display: none; }
+.bp-savebanner button { border: 0; border-radius: 999px; background: var(--bp-ink); color: #fff; font: inherit; padding: 8px 14px; cursor: pointer; white-space: nowrap; }

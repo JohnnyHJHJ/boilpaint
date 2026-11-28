@@ -1,47 +1,99 @@
 import './ui/style.css';
 import type { Project } from './model/types';
 import { Autosaver, getAssets, loadProject, openDb, putAsset, requestPersistence, saveProject } from './storage/db';
+import { saveBoilFile } from './storage/file';
 import { makeThumb } from './storage/thumb';
 import { decodeBitmap } from './render/assets';
 import { openEditor, type EditorAssets } from './ui/editor';
-import { openProjectsScreen } from './ui/projects';
+import { fileName, openProjectsScreen } from './ui/projects';
+import { saveOrShare } from './ui/share';
+import { el } from './ui/tools';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 const THUMB_EVERY_MS = 15000;
+const BANNER_TEXT = "Can't save — storage is full or blocked. Save a .boil file to keep your work.";
 
+let storageOk = true; // false: IndexedDB is unavailable and drawings live in memory only
 let screen: { close(): void } | null = null;
 let session: { close(): Promise<void> } | null = null;
+let opening = false; // one editor at a time, even on a double tap
+
+// ---- save-failure banner (persists across screens until a later save succeeds) ----
+let rescue: { project: () => Project; blobs: Map<string, Blob> } | null = null;
+const banner = el('div', 'bp-savebanner');
+banner.hidden = true;
+banner.setAttribute('role', 'alert');
+const bannerText = el('span', '', BANNER_TEXT);
+const bannerBtn = el('button', '', 'Save file');
+bannerBtn.type = 'button';
+bannerBtn.addEventListener('click', () => {
+  const r = rescue;
+  if (!r) return;
+  const p = r.project();
+  void saveBoilFile(p, r.blobs).then((b) => saveOrShare(b, fileName(p.name))).catch((e) => console.error('rescue save failed', e));
+});
+banner.append(bannerText, bannerBtn);
+document.body.appendChild(banner);
+const saveFailed = () => { banner.hidden = false; };
+const saveWorked = () => { if (storageOk) banner.hidden = true; };
 
 function showProjects(): void {
   screen?.close();
-  screen = openProjectsScreen(app, { onOpen: (id) => void openProject(id), onCreated: (p) => void startEditor(p, new Map()) });
+  screen = openProjectsScreen(app, {
+    storageOk,
+    onOpen: (id) => void guarded(() => openProject(id)),
+    onCreated: (p, assets) => void guarded(() => openNew(p, assets)),
+  });
+}
+
+async function guarded(fn: () => Promise<void>): Promise<void> {
+  if (opening) return;
+  opening = true;
+  try { await fn(); } catch (e) { console.error(e); } finally { opening = false; }
+}
+
+async function decodeAll(blobs: Map<string, Blob>): Promise<Map<string, ImageBitmap>> {
+  const bitmaps = new Map<string, ImageBitmap>();
+  for (const [aid, blob] of blobs) {
+    try { bitmaps.set(aid, await decodeBitmap(blob)); } catch (e) { console.error('asset decode failed', aid, e); }
+  }
+  return bitmaps;
 }
 
 async function openProject(id: string): Promise<void> {
   const [p, blobs] = await Promise.all([loadProject(id), getAssets(id)]);
   if (!p) { showProjects(); return; }
-  const bitmaps = new Map<string, ImageBitmap>();
-  try {
-    for (const [aid, blob] of blobs) bitmaps.set(aid, await decodeBitmap(blob));
-  } catch (e) {
-    console.error('asset decode failed', e);
-  }
-  await startEditor(p, bitmaps);
+  await startEditor(p, blobs, await decodeAll(blobs));
 }
 
-async function startEditor(initial: Project, bitmaps: Map<string, ImageBitmap>): Promise<void> {
+async function openNew(p: Project, assets?: Map<string, Blob>): Promise<void> {
+  const blobs = assets ?? new Map<string, Blob>();
+  await startEditor(p, blobs, await decodeAll(blobs));
+}
+
+async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: Map<string, ImageBitmap>): Promise<void> {
   await session?.close();
   screen?.close();
   screen = null;
 
   let latest = initial;
   let thumbAt = 0, thumbDirty = true, ending = false;
+  rescue = { project: () => latest, blobs };
+  if (!storageOk) saveFailed();
   const assets: EditorAssets = {
     get: (id) => bitmaps.get(id),
     put: (id, bmp) => { bitmaps.set(id, bmp); },
-    putBlob: (id, blob) => { void putAsset(latest.id, id, blob).catch((e) => console.error('asset save failed', e)); },
+    putBlob: (id, blob) => {
+      blobs.set(id, blob);
+      if (storageOk) void putAsset(latest.id, id, blob).catch((e) => { console.error('asset save failed', e); saveFailed(); });
+    },
   };
-  const saver = new Autosaver((p) => saveProject(p));
+  const saver = new Autosaver(
+    async (p) => { if (storageOk) await saveProject(p); },
+    800,
+    saveFailed,
+    saveWorked,
+  );
   const flush = () => { void saver.flush(); };
   const onVis = () => { if (document.visibilityState === 'hidden') flush(); };
   document.addEventListener('visibilitychange', onVis);
@@ -51,10 +103,12 @@ async function startEditor(initial: Project, bitmaps: Map<string, ImageBitmap>):
     const t = await makeThumb(latest, assets);
     thumbAt = Date.now();
     thumbDirty = false;
-    await saveProject(latest, t);
+    if (storageOk) await saveProject(latest, t);
   }
   const thumbTimer = window.setInterval(() => {
-    if (thumbDirty && !ending && Date.now() - thumbAt >= THUMB_EVERY_MS) void saveWithThumb().catch((e) => console.error(e));
+    if (thumbDirty && !ending && Date.now() - thumbAt >= THUMB_EVERY_MS) {
+      void saveWithThumb().then(saveWorked, (e) => { console.error(e); saveFailed(); });
+    }
   }, THUMB_EVERY_MS);
 
   let editor: { close(): void } | null = null;
@@ -68,8 +122,10 @@ async function startEditor(initial: Project, bitmaps: Map<string, ImageBitmap>):
     try {
       await saver.flush();
       await saveWithThumb();
+      saveWorked();
     } catch (e) {
       console.error('final save failed', e);
+      saveFailed(); // the banner stays up on the projects screen; its Save file button still holds this drawing
     }
     for (const b of bitmaps.values()) b.close();
     if (import.meta.env.DEV) delete (window as unknown as { __bp?: unknown }).__bp;
@@ -82,9 +138,12 @@ async function startEditor(initial: Project, bitmaps: Map<string, ImageBitmap>):
     onBack: () => { void end().then(() => { session = null; showProjects(); }); },
   });
   // A freshly created project is stored right away so it exists even if nothing is drawn.
-  void saveProject(initial).catch((e) => console.error(e));
+  if (storageOk) void saveProject(initial).catch((e) => { console.error(e); saveFailed(); });
 
   if (import.meta.env.DEV) (window as unknown as { __bp: unknown }).__bp = { get project() { return latest; }, bitmaps };
 }
 
-void openDb().catch((e) => console.error('storage unavailable', e)).finally(() => { void requestPersistence(); showProjects(); });
+openDb().then(
+  () => { void requestPersistence(); },
+  (e) => { console.error('storage unavailable', e); storageOk = false; },
+).finally(showProjects);

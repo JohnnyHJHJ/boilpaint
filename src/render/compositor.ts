@@ -249,6 +249,7 @@ export class Compositor {
     gl.deleteVertexArray(this.vao);
     this.project = null;
     this.disposed = true;
+    gl.getExtension('WEBGL_lose_context')?.loseContext(); // free the context slot now (Android caps live contexts)
   }
 
   // ---- internals ----

@@ -1,5 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import { newId } from '../model/project';
+import { DEFAULT_TIMING } from '../model/timing';
 import type { Project } from '../model/types';
 
 const NOT_BOIL = 'Not a Boilpaint file';
@@ -14,28 +15,70 @@ export async function saveBoilFile(p: Project, assets: Map<string, Blob>): Promi
   return new Blob([zipSync(files) as BlobPart], { type: 'application/zip' });
 }
 
-const isNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+const MAX_ENTRIES = 2000;
+const MAX_JSON = 50 * 1024 * 1024;
+const MAX_ASSET = 64 * 1024 * 1024;
+const MAX_TOTAL = 512 * 1024 * 1024;
+const ASSET_RE = /^assets\/[^/]{1,128}\.png$/;
 
-function validProject(x: unknown): x is Project {
-  const p = x as Partial<Project> | null;
-  return !!p && typeof p === 'object' && isNum(p.width) && isNum(p.height) && Array.isArray(p.layers) && p.layers.length > 0
-    && typeof p.name === 'string' && typeof p.background === 'string' && !!p.timing && typeof p.activeLayerId === 'string';
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isSize = (v: unknown) => Number.isInteger(v) && (v as number) >= 16 && (v as number) <= 4096;
+
+function validLayer(l: unknown): boolean {
+  if (!isObj(l) || typeof l.id !== 'string') return false;
+  if (l.kind === 'drawing') return Array.isArray(l.items);
+  if (l.kind === 'image') return typeof l.asset === 'string' && isNum(l.w) && isNum(l.h);
+  return false;
+}
+
+/** Checks the shape of an untrusted project and fills safe defaults for timing / activeLayerId. */
+function sanitizeProject(x: unknown): Project | null {
+  if (!isObj(x) || !isSize(x.width) || !isSize(x.height) || typeof x.name !== 'string' || typeof x.background !== 'string') return null;
+  if (!Array.isArray(x.layers) || x.layers.length < 1 || x.layers.length > 20 || !x.layers.every(validLayer)) return null;
+  const layers = x.layers as Project['layers'];
+  const t = isObj(x.timing) ? x.timing : {};
+  const hold = [1, 2, 3, 4].includes(t.hold as number) ? (t.hold as 1 | 2 | 3 | 4) : DEFAULT_TIMING.hold;
+  const frames = isNum(t.frames) && Number.isInteger(t.frames) && t.frames >= 2 && t.frames <= 8 ? t.frames : DEFAULT_TIMING.frames;
+  const activeLayerId = layers.some((l) => l.id === x.activeLayerId) ? (x.activeLayerId as string) : layers[0].id;
+  const now = Date.now();
+  return {
+    ...(x as unknown as Project), timing: { hold, frames }, activeLayerId,
+    createdAt: isNum(x.createdAt) ? x.createdAt : now, updatedAt: isNum(x.updatedAt) ? x.updatedAt : now,
+  };
 }
 
 export async function openBoilFile(blob: Blob): Promise<{ project: Project; assets: Map<string, Blob> }> {
   let entries: Record<string, Uint8Array>;
   let doc: { format?: unknown; version?: unknown; project?: unknown };
   try {
-    entries = unzipSync(new Uint8Array(await blob.arrayBuffer()));
-    doc = JSON.parse(strFromU8(entries['project.json']));
+    let count = 0, declared = 0;
+    entries = unzipSync(new Uint8Array(await blob.arrayBuffer()), {
+      filter(f) {
+        if (++count > MAX_ENTRIES) throw new Error('too many entries');
+        const ok = f.name === 'project.json' ? f.originalSize <= MAX_JSON : ASSET_RE.test(f.name) && f.originalSize <= MAX_ASSET;
+        if (!ok) return false; // unexpected paths are skipped, oversized declared entries too
+        declared += f.originalSize;
+        if (declared > MAX_TOTAL) throw new Error('too large');
+        return true;
+      },
+    });
+    const json = entries['project.json'];
+    if (!json || json.length > MAX_JSON) throw new Error('no project');
+    doc = JSON.parse(strFromU8(json));
   } catch {
     throw new Error(NOT_BOIL);
   }
-  if (!doc || doc.format !== 'boilpaint' || doc.version !== 1 || !validProject(doc.project)) throw new Error(NOT_BOIL);
+  if (!doc || doc.format !== 'boilpaint' || doc.version !== 1) throw new Error(NOT_BOIL);
+  const project = sanitizeProject(doc.project);
+  if (!project) throw new Error(NOT_BOIL);
   const assets = new Map<string, Blob>();
+  let total = 0;
   for (const [name, bytes] of Object.entries(entries)) {
-    const m = /^assets\/(.+)\.png$/.exec(name);
-    if (m) assets.set(m[1], new Blob([bytes as BlobPart], { type: 'image/png' }));
+    if (name === 'project.json') continue;
+    total += bytes.length;
+    if (bytes.length > MAX_ASSET || total > MAX_TOTAL) throw new Error(NOT_BOIL);
+    assets.set(name.slice(7, -4), new Blob([bytes as BlobPart], { type: 'image/png' }));
   }
-  return { project: { ...doc.project, id: newId() }, assets };
+  return { project: { ...project, id: newId() }, assets };
 }

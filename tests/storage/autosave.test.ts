@@ -30,3 +30,20 @@ test('Autosaver.flush saves the pending project immediately (synchronously start
   await a.flush();
   expect(save).toHaveBeenCalledTimes(1);
 });
+
+test('Autosaver reports a failed save via onError, keeps the project and retries', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  let fail = true;
+  const save = vi.fn(async () => { if (fail) throw new Error('quota'); });
+  const onError = vi.fn(), onOk = vi.fn();
+  const a = new Autosaver(save, 800, onError, onOk);
+  const p = mk('q'); a.schedule(p);
+  await a.flush();
+  expect(onError).toHaveBeenCalledTimes(1);
+  expect(onOk).not.toHaveBeenCalled();
+  fail = false;
+  await vi.advanceTimersByTimeAsync(6000); // retry timer
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save).toHaveBeenLastCalledWith(p);
+  expect(onOk).toHaveBeenCalledTimes(1);
+});

@@ -8,12 +8,14 @@ import { el } from './tools';
 
 export interface ProjectsDeps {
   onOpen(id: string): void;
-  /** A brand new project (already saved) to open. */
-  onCreated(p: Project): void;
+  /** A new project to open (saved already when storage works; `assets` only when it does not). */
+  onCreated(p: Project, assets?: Map<string, Blob>): void;
+  /** False when IndexedDB is unavailable: drawings are kept in memory only. */
+  storageOk: boolean;
 }
 
 const BACKGROUNDS = ['#ffffff', '#fff6dc', '#ffe3ec', '#dff3ff', '#e5f7e1', '#2b2840'];
-const fileName = (name: string) => (name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'drawing') + '.boil';
+export const fileName = (name: string) => (name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'drawing') + '.boil';
 
 /** A small modal over the screen; returns a close function. */
 function modal(content: HTMLElement): () => void {
@@ -171,7 +173,9 @@ export function openProjectsScreen(root: HTMLElement, deps: ProjectsDeps): { clo
   head.append(openBtn, fileInput);
   const grid = el('div', 'bp-pgrid');
   const toast = el('div', 'bp-toast');
-  screen.append(head, grid, toast);
+  screen.append(head);
+  if (!deps.storageOk) screen.appendChild(el('div', 'bp-notice', "Storage unavailable — drawings won't be kept; use Save file."));
+  screen.append(grid, toast);
   root.appendChild(screen);
 
   let urls: string[] = [];
@@ -194,6 +198,7 @@ export function openProjectsScreen(root: HTMLElement, deps: ProjectsDeps): { clo
       const { project, assets } = await openBoilFile(f);
       const now = Date.now();
       const p = { ...project, updatedAt: now };
+      if (!deps.storageOk) { deps.onCreated(p, assets); return; }
       for (const [id, blob] of assets) await putAsset(p.id, id, blob);
       await saveProject(p);
       say(`Opened "${p.name}"`);
@@ -257,7 +262,7 @@ export function openProjectsScreen(root: HTMLElement, deps: ProjectsDeps): { clo
   }
 
   async function refresh(): Promise<void> {
-    metas = await listProjects();
+    metas = deps.storageOk ? await listProjects() : [];
     if (disposed) return;
     for (const u of urls) URL.revokeObjectURL(u);
     urls = [];
@@ -270,7 +275,7 @@ export function openProjectsScreen(root: HTMLElement, deps: ProjectsDeps): { clo
     nb.addEventListener('click', () => openNewCanvasDialog(async (o) => {
       try {
         const p = createProject({ name: nextDrawingName(metas.map((x) => x.name)), ...o });
-        await saveProject(p);
+        if (deps.storageOk) await saveProject(p);
         deps.onCreated(p);
       } catch (e) { console.error(e); say('Could not create the canvas'); }
     }));

@@ -20,6 +20,7 @@ export function openDb(): Promise<IDBPDatabase<Schema>> {
       db.createObjectStore('meta');
       db.createObjectStore('assets');
     },
+    blocking() { handle?.close(); handle = null; dbp = null; }, // let a newer version upgrade instead of hanging
     terminated() { handle = null; dbp = null; },
   }).then((db) => {
     handle = db;
@@ -95,18 +96,29 @@ export async function requestPersistence(): Promise<boolean> {
   }
 }
 
-/** Debounced saver. flush() starts the pending write synchronously (no await first). */
+const RETRY_MS = 5000;
+
+/** Debounced saver. flush() starts the pending write synchronously (no await first). A failed write keeps the project and retries. */
 export class Autosaver {
   private pending: Project | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private inflight: Promise<void> = Promise.resolve();
 
-  constructor(private save: (p: Project) => Promise<void>, private delayMs = 800) {}
+  constructor(
+    private save: (p: Project) => Promise<void>,
+    private delayMs = 800,
+    private onError?: (e: unknown) => void,
+    private onOk?: () => void,
+  ) {}
 
   schedule(p: Project): void {
     this.pending = p;
+    this.arm(this.delayMs);
+  }
+
+  private arm(ms: number): void {
     if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => { void this.flush(); }, this.delayMs);
+    this.timer = setTimeout(() => { void this.flush(); }, ms);
   }
 
   flush(): Promise<void> {
@@ -114,7 +126,12 @@ export class Autosaver {
     const p = this.pending;
     if (p) {
       this.pending = null;
-      const run = this.save(p).catch((e) => { console.error('autosave failed', e); this.pending ??= p; });
+      const run = this.save(p).then(() => this.onOk?.(), (e) => {
+        console.error('autosave failed', e);
+        this.pending ??= p; // keep the newest project for the retry
+        this.arm(RETRY_MS);
+        this.onError?.(e);
+      });
       this.inflight = Promise.all([this.inflight, run]).then(() => {});
     }
     return this.inflight;
