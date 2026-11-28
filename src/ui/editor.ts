@@ -12,6 +12,7 @@ import { drawItem, type AssetCache } from '../render/brushes';
 import { Compositor } from '../render/compositor';
 import { canvasToScreen, fitView, zoomAround, type View } from '../render/view';
 import { buildPalette, rgbToHex } from './palette-panel';
+import { LiveStroke } from './live-stroke';
 import { Popover } from './popover';
 import {
   BRUSHES, BRUSH_LABELS, SHAPE_LABELS, brushPanel, buildRail, chips, el, iconButton, isBrush, loadSettings, safeStorage,
@@ -38,8 +39,8 @@ const MIN_FRAMES = 2, MAX_FRAMES = 8;
 const TAP_SLOP_PX = 6; // CSS px: a popover-dismissing press that moves less than this leaves no ink
 
 type Live =
-  | { kind: 'stroke'; item: StrokeItem; predicted: number[] }
-  | { kind: 'erase'; item: EraseItem; predicted: number[] }
+  | { kind: 'stroke'; item: StrokeItem; predicted: number[]; preview: LiveStroke }
+  | { kind: 'erase'; item: EraseItem; predicted: number[]; preview: LiveStroke }
   | { kind: 'shape'; item: ShapeItem }
   | { kind: 'pick' };
 
@@ -272,16 +273,20 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const drawing = route === 'erase' || isBrush(tool) || tool === 'shape' || tool === 'fill';
     if (drawing && !activeDrawingLayer()) { say('Pick a drawing layer to draw on'); return; }
     if (route === 'erase') {
-      live = { kind: 'erase', predicted: [], item: { id: newId(), kind: 'erase', size: settings.eraser.size, points: [r2(x), r2(y)], transform: IDENTITY } };
+      const item: EraseItem = { id: newId(), kind: 'erase', size: settings.eraser.size, points: [r2(x), r2(y)], transform: IDENTITY };
+      // Preview the eraser as background-colored ink sharing the item's points; the real cut happens on lift.
+      const look: StrokeItem = {
+        id: 'erase-preview', kind: 'stroke', brush: 'pen', color: p.background, size: item.size, opacity: 1,
+        points: item.points, boil: { type: 'none', strength: 0 }, seed: 0, transform: IDENTITY,
+      };
+      live = { kind: 'erase', predicted: [], item, preview: new LiveStroke(look, deps.assets) };
     } else if (isBrush(tool)) {
       const s = settings[tool];
-      live = {
-        kind: 'stroke', predicted: [],
-        item: {
-          id: newId(), kind: 'stroke', brush: tool, color: palette.color(), size: s.size, opacity: s.opacity,
-          points: [r2(x), r2(y)], boil: { ...s.boil }, seed: randomSeed(), transform: IDENTITY,
-        },
+      const item: StrokeItem = {
+        id: newId(), kind: 'stroke', brush: tool, color: palette.color(), size: s.size, opacity: s.opacity,
+        points: [r2(x), r2(y)], boil: { ...s.boil }, seed: randomSeed(), transform: IDENTITY,
       };
+      live = { kind: 'stroke', predicted: [], item, preview: new LiveStroke(item, deps.assets) };
     } else if (tool === 'shape') {
       const s = settings[lastBrush];
       live = {
@@ -398,19 +403,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     ctx.clearRect(0, 0, overlay.width, overlay.height);
     if (!live || live.kind === 'pick') return;
     const t = viewMatrix(view);
-    let it: Item;
-    if (live.kind === 'stroke') {
-      it = { ...live.item, points: live.predicted.length ? live.item.points.concat(live.predicted) : live.item.points, transform: t };
-    } else if (live.kind === 'erase') {
-      // Preview the eraser as background-colored ink; the real cut happens on lift.
-      it = {
-        id: 'erase-preview', kind: 'stroke', brush: 'pen', color: p.background, size: live.item.size, opacity: 1,
-        points: live.item.points.concat(live.predicted), boil: { type: 'none', strength: 0 }, seed: 0, transform: t,
-      };
-    } else {
-      it = { ...live.item, transform: t };
-    }
-    drawItem(ctx, it, deps.assets);
+    if (live.kind === 'shape') drawItem(ctx, { ...live.item, transform: t }, deps.assets); // a few dozen points at most
+    else live.preview.render(ctx, t, live.predicted); // incremental: only the new segment is drawn each frame
   }
 
   const tracker = new PenTracker(stage, {
@@ -505,6 +499,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     popover.close();
     setView(fit());
   };
+  resize(); // fit now so input before the first observer callback already maps through a real view
   const ro = new ResizeObserver(resize);
   ro.observe(stage);
 

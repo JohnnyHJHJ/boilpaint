@@ -162,23 +162,35 @@ function drawPen(ctx: Ctx, pts: number[], color: string, size: number, opacity: 
   strokePath(ctx, pts, size, smooth);
 }
 
-function drawPencil(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number, smooth: boolean): void {
+/** Pencil ink alpha before the grain cut (the grain multiplies it further). */
+export const PENCIL_ALPHA = 0.9;
+
+/**
+ * Cut the pencil grain into device-space box [x0, y0, x1, y1) of `s` (destination-in), offset by the stroke's seed.
+ * Shared by drawPencil and the editor's live stroke preview so both grain the same way.
+ */
+export function applyPencilGrain(s: Ctx, seed: number, x0: number, y0: number, x1: number, y1: number): void {
   const rnd = mulberry32(seed);
-  const pat = ctx.createPattern(getGrain(), 'repeat');
-  const ox = Math.floor(rnd() * TILE), oy = Math.floor(rnd() * TILE);
+  const pat = s.createPattern(getGrain(), 'repeat');
+  if (!pat) return;
+  pat.setTransform(new DOMMatrix().translate(Math.floor(rnd() * TILE), Math.floor(rnd() * TILE)));
+  s.save();
+  s.setTransform(1, 0, 0, 1, 0, 0);
+  s.globalCompositeOperation = 'destination-in';
+  s.fillStyle = pat;
+  s.fillRect(x0, y0, x1 - x0, y1 - y0);
+  s.restore();
+}
+
+function drawPencil(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number, smooth: boolean): void {
   layered(ctx, pointsBounds(pts, size / 2 + 2), opacity,
     (s) => {
-      s.globalAlpha = 0.9;
+      s.globalAlpha = PENCIL_ALPHA;
       s.strokeStyle = color;
       s.fillStyle = color;
       strokePath(s, pts, size, smooth);
     },
-    pat ? (s, b) => {
-      pat.setTransform(new DOMMatrix().translate(ox, oy));
-      s.globalCompositeOperation = 'destination-in';
-      s.fillStyle = pat;
-      s.fillRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
-    } : undefined);
+    (s, b) => applyPencilGrain(s, seed, b[0], b[1], b[2], b[3]));
 }
 
 function drawMarker(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, smooth: boolean): void {
