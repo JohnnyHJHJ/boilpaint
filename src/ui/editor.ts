@@ -2,10 +2,12 @@ import { GestureTracker } from '../input/gestures';
 import { PenTracker } from '../input/pointer';
 import { floodFill } from '../model/flood';
 import { History } from '../model/history';
-import { addImageLayer, appendItem, getLayer, newId } from '../model/project';
+import { mul } from '../model/geometry';
+import { addImageLayer, appendItem, getLayer, newId, removeItems, updateLayer } from '../model/project';
+import { lassoSelect, transformItems } from '../model/select';
 import { boilFrameAt } from '../model/timing';
 import {
-  IDENTITY, type BrushId, type EraseItem, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
+  IDENTITY, type BrushId, type DrawingLayer, type DrawItem, type EraseItem, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
 } from '../model/types';
 import { decodeBitmap } from '../render/assets';
 import { drawItem, type AssetCache } from '../render/brushes';
@@ -16,6 +18,7 @@ import { MAX_LAYERS, openLayersPanel } from './layers-panel';
 import { buildPalette, rgbToHex } from './palette-panel';
 import { LiveStroke } from './live-stroke';
 import { Popover } from './popover';
+import { SelectionOverlay } from './selection';
 import {
   BRUSHES, BRUSH_LABELS, SHAPE_LABELS, brushPanel, buildRail, chips, el, iconButton, isBrush, loadSettings, safeStorage,
   saveSettings, type ShapeKind, type ToolId,
@@ -38,13 +41,16 @@ export interface EditorDeps {
 const TOOL_KEY = 'boilpaint.tool.v1';
 const HOLDS: Timing['hold'][] = [1, 2, 3, 4];
 const MIN_FRAMES = 2, MAX_FRAMES = 8;
+const DUP_OFFSET = 20; // canvas px a duplicate is nudged by
 const TAP_SLOP_PX = 6; // CSS px: a popover-dismissing press that moves less than this leaves no ink
 
 type Live =
   | { kind: 'stroke'; item: StrokeItem; predicted: number[]; preview: LiveStroke }
   | { kind: 'erase'; item: EraseItem; predicted: number[]; preview: LiveStroke }
   | { kind: 'shape'; item: ShapeItem }
-  | { kind: 'pick' };
+  | { kind: 'pick' }
+  | { kind: 'lasso' }
+  | { kind: 'seldrag' };
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
@@ -63,6 +69,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let lastBrush: BrushId = savedTool.lastBrush;
   let shapeKind: ShapeKind = savedTool.shape;
   let toolBeforePick: ToolId | null = null;
+  let hiddenIds: string[] | null = null; // items drawn by the selection overlay instead of GL
+  let imagePreview: { layerId: string; m: Mat2D } | null = null;
   let live: Live | null = null;
   let view: View = { scale: 1, tx: 0, ty: 0, rotation: 0 };
   let dpr = window.devicePixelRatio || 1;
@@ -96,15 +104,47 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   const palette = buildPalette(popover, () => {
     // Choosing a swatch means "I want to paint": leave non-painting tools (but not mid eyedropper pick).
     if (live?.kind === 'pick') return;
+    if (tool === 'select' && sel.active) return; // keep the selection so Recolor can use the new color
     if (tool === 'eraser' || tool === 'select' || tool === 'eyedropper') setTool(lastBrush);
   });
   const toast = el('div', 'bp-toast');
-  shell.append(stage, top, rail.root, palette.root, toast);
+  const bar = el('div', 'bp-selbar');
+  const barBtn = (label: string, fn: () => void) => {
+    const b = el('button', 'bp-selbtn', label);
+    b.type = 'button';
+    b.addEventListener('click', fn);
+    return b;
+  };
+  bar.append(barBtn('Delete', () => selDelete()), barBtn('Duplicate', () => selDuplicate()), barBtn('Recolor', () => selRecolor()));
+  bar.hidden = true;
+  shell.append(stage, top, rail.root, palette.root, bar, toast);
   root.appendChild(shell);
 
   const compositor = new Compositor(glCanvas);
-  compositor.setProject(p, deps.assets);
   const octx = overlay.getContext('2d')! as unknown as OffscreenCanvasRenderingContext2D;
+
+  /** Selected items are drawn by the selection overlay while they move, so GL gets the project without them. */
+  function pushGL(): void {
+    let q = p;
+    if (hiddenIds && hiddenIds.length) q = removeItems(q, p.activeLayerId, hiddenIds);
+    if (imagePreview) q = updateLayer(q, imagePreview.layerId, { transform: mul(imagePreview.m, (getLayer(p, imagePreview.layerId) as { transform: Mat2D }).transform) });
+    compositor.setProject(q, deps.assets);
+    dirty = true;
+  }
+  pushGL();
+
+  const sel: SelectionOverlay = new SelectionOverlay({
+    view: () => view,
+    dpr: () => dpr,
+    assets: deps.assets,
+    changed: () => {
+      overlayDirty = true;
+      const want = sel.isImage && sel.pending ? { layerId: p.activeLayerId, m: sel.matrix } : null;
+      if (want || imagePreview) { imagePreview = want; pushGL(); }
+      updateUndo();
+    },
+    onCommit: (m, ids) => commitSelection(m, ids),
+  });
 
   setTool(tool);
   updateUndo();
@@ -113,8 +153,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let refreshLayers: (() => void) | null = null;
   function changed(): void {
     deps.onChange(p);
-    compositor.setProject(p, deps.assets);
-    dirty = true;
+    if (sel.isImage && !sel.dragging) sel.clear(); // the layer or its transform may have changed
+    pushGL();
+    syncSelect();
     updateUndo();
     refreshLayers?.();
   }
@@ -133,23 +174,113 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     p = same ? r : { ...r, timing: { ...p.timing } };
     changed();
   }
-  const undo = () => { popover.close(); restore(history.undo()); };
-  const redo = () => { popover.close(); restore(history.redo()); };
+  const undo = () => {
+    popover.close();
+    // While a move/scale/rotate is pending, undo just takes that back (it is not in history yet).
+    if (sel.pending && !sel.isImage) { sel.resetPending(); return; }
+    endSelection(false);
+    restore(history.undo());
+  };
+  const redo = () => { popover.close(); endSelection(false); restore(history.redo()); };
 
   function updateUndo(): void {
-    undoBtn.disabled = !history.canUndo;
+    undoBtn.disabled = !history.canUndo && !(sel.pending && !sel.isImage);
     redoBtn.disabled = !history.canRedo;
+  }
+
+  // ---------- selection ----------
+  function startSelection(ids: string[]): void {
+    const layer = activeDrawingLayer();
+    if (!layer) return;
+    const set = new Set(ids);
+    const items = layer.items.filter((i) => set.has(i.id) && i.kind !== 'erase') as DrawItem[];
+    if (!items.length) return;
+    hiddenIds = items.map((i) => i.id);
+    pushGL();
+    sel.begin({ items });
+  }
+
+  /** Ends any selection: `commit` writes a pending transform to the project (one history step), otherwise it is dropped. */
+  function endSelection(commit: boolean): void {
+    if (!sel.active) return;
+    if (commit) sel.commit(); // writes through commitSelection, which clears
+    if (sel.active) sel.clear();
+    if (hiddenIds) { hiddenIds = null; pushGL(); }
+  }
+
+  function commitSelection(m: Mat2D, ids: string[]): void {
+    const layer = getLayer(p, p.activeLayerId);
+    sel.clear();
+    hiddenIds = null;
+    if (!layer) { pushGL(); return; }
+    if (layer.kind === 'image') commitProject(updateLayer(p, layer.id, { transform: mul(m, layer.transform) }));
+    else commitProject(updateLayer(p, layer.id, { items: transformItems(layer, ids, m).items }));
+    pushGL();
+  }
+
+  /** On an image layer the select tool always shows the box around the image. */
+  function syncSelect(): void {
+    if (tool !== 'select' || sel.active || sel.lassoing) return;
+    const l = getLayer(p, p.activeLayerId);
+    if (l?.kind === 'image') sel.begin({ image: l });
+  }
+
+  /** Applies `fn` (after folding in the pending transform) to the layer as one history step; reselects `again` ids. */
+  function editSelection(fn: (l: DrawingLayer, ids: Set<string>) => { layer: DrawingLayer; again: string[] }): void {
+    const layer = activeDrawingLayer();
+    if (!layer || !sel.active || sel.isImage) return;
+    const ids = sel.ids;
+    const base = sel.pending ? transformItems(layer, ids, sel.matrix) : layer;
+    const out = fn(base, new Set(ids));
+    sel.clear();
+    hiddenIds = null;
+    commitProject(updateLayer(p, layer.id, { items: out.layer.items }));
+    if (out.again.length) startSelection(out.again);
+  }
+
+  function selDelete(): void {
+    editSelection((l, ids) => ({ layer: { ...l, items: l.items.filter((i) => !ids.has(i.id)) }, again: [] }));
+  }
+  function selDuplicate(): void {
+    editSelection((l, ids) => {
+      const copies = l.items.filter((i) => ids.has(i.id)).map((i) => ({ ...i, id: newId(), transform: mul([1, 0, 0, 1, DUP_OFFSET, DUP_OFFSET], i.transform) }) as Item);
+      return { layer: { ...l, items: [...l.items, ...copies] }, again: copies.map((c) => c.id) };
+    });
+  }
+  function selRecolor(): void {
+    const color = palette.color();
+    editSelection((l, ids) => ({
+      layer: { ...l, items: l.items.map((i) => (ids.has(i.id) && i.kind !== 'erase' ? { ...i, color } : i)) },
+      again: [...ids],
+    }));
+  }
+
+  let barKey = '';
+  function placeBar(): void {
+    const b = sel.screenBounds();
+    const show = !!b && !sel.isImage && !sel.dragging && !sel.lassoing;
+    bar.hidden = !show;
+    if (!show || !b) { barKey = ''; return; }
+    const r = stage.getBoundingClientRect(), sh = shell.getBoundingClientRect();
+    const cx = Math.max(130, Math.min(r.width - 130, (b.x0 + b.x1) / 2 / dpr));
+    let y = b.y1 / dpr + 14;
+    if (y > r.height - 70) y = Math.max(70, b.y0 / dpr - 62);
+    const key = `${cx | 0},${y | 0}`;
+    if (key === barKey) return;
+    barKey = key;
+    bar.style.left = cx + r.left - sh.left + 'px';
+    bar.style.top = y + r.top - sh.top + 'px';
   }
 
   function setTiming(t: Timing): void {
     p = { ...p, timing: t, updatedAt: Date.now() };
     deps.onChange(p);
-    compositor.setProject(p, deps.assets);
-    dirty = true;
+    pushGL();
   }
 
   // ---------- tools ----------
   function setTool(t: ToolId): void {
+    if (tool === 'select' && t !== 'select') endSelection(true);
     if (isBrush(t)) lastBrush = t;
     // The eyedropper hands back to the tool you came from after one pick.
     toolBeforePick = t === 'eyedropper' ? (tool === 'eyedropper' ? toolBeforePick : tool) : null;
@@ -157,6 +288,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     rail.setActive(t);
     selectBtn.classList.toggle('active', t === 'select');
     stage.dataset.tool = t;
+    syncSelect();
     try { safeStorage()?.setItem(TOOL_KEY, JSON.stringify({ tool: t === 'eyedropper' ? lastBrush : t, lastBrush, shape: shapeKind })); } catch { /* ignore */ }
   }
 
@@ -247,15 +379,15 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     popover.close();
     if (tool === 'select') { setTool(lastBrush); return; }
     setTool('select');
-    say('Lasso select is coming soon');
   });
   undoBtn.addEventListener('click', undo);
   redoBtn.addEventListener('click', redo);
   layersBtn.addEventListener('click', () => {
     if (popover.isFor(layersBtn)) { popover.close(); return; }
+    endSelection(true);
     refreshLayers = openLayersPanel(layersBtn, {
       popover, assets: deps.assets, project: () => p, commit: commitProject,
-      activate: (id) => { if (id !== p.activeLayerId) { p = { ...p, activeLayerId: id }; changed(); } },
+      activate: (id) => { if (id !== p.activeLayerId) { endSelection(true); p = { ...p, activeLayerId: id }; changed(); } },
     });
   });
   const fileInput = el('input');
@@ -278,6 +410,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   }
   imageBtn.addEventListener('click', () => {
     popover.close();
+    endSelection(true);
     if (p.layers.length >= MAX_LAYERS) { say(`Layer limit reached (${MAX_LAYERS})`); return; }
     fileInput.click();
   });
@@ -302,6 +435,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     // A press that dismissed a popover: a tap only dismisses, a real drag still draws (see onStrokeEnd).
     dismissPress = performance.now() - popover.dismissedAt < 100;
     popover.close();
+    if (tool === 'select') { startSelectPress(x, y); overlayDirty = true; return; }
     const drawing = route === 'erase' || isBrush(tool) || tool === 'shape' || tool === 'fill';
     if (drawing && !activeDrawingLayer()) { say('Pick a drawing layer to draw'); return; }
     if (route === 'erase') {
@@ -337,6 +471,27 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     overlayDirty = true;
   }
 
+  function startSelectPress(x: number, y: number): void {
+    if (dismissPress) return;
+    const layer = getLayer(p, p.activeLayerId);
+    if (!layer) return;
+    if (sel.active) {
+      const h = sel.hit(x, y);
+      if (h) { sel.startDrag(h, x, y); live = { kind: 'seldrag' }; return; }
+      if (sel.isImage) return;
+      endSelection(true); // a press outside commits the old selection, then starts a new lasso (or a tap-select)
+    }
+    if (layer.kind === 'drawing') { sel.startLasso(x, y); live = { kind: 'lasso' }; }
+  }
+
+  function finishLasso(): void {
+    const poly = sel.endLasso();
+    const layer = activeDrawingLayer();
+    if (!layer) return;
+    const ids = lassoSelect(layer, poly, (12 * dpr) / view.scale);
+    if (ids.length) startSelection(ids);
+  }
+
   function onStrokeMove(points: number[], predicted: number[]): void {
     if (!live) return;
     const n = points.length;
@@ -347,6 +502,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       live.item = { ...live.item, b: [r2(points[n - 2]), r2(points[n - 1])] };
     } else if (live.kind === 'pick' && n >= 2) {
       pickAt(points[n - 2], points[n - 1]);
+    } else if (live.kind === 'seldrag' && n >= 2) {
+      sel.dragTo(points[n - 2], points[n - 1]);
+    } else if (live.kind === 'lasso') {
+      sel.lassoTo(points);
     }
     overlayDirty = true;
   }
@@ -357,6 +516,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     live = null;
     overlayDirty = true;
     if (!l || closed) return;
+    if (l.kind === 'seldrag') { sel.endDrag(); if (sel.isImage) sel.commit(); return; }
+    if (l.kind === 'lasso') { finishLasso(); return; }
     const layer = activeDrawingLayer();
     if (l.kind === 'pick') {
       if (toolBeforePick) setTool(toolBeforePick);
@@ -433,10 +594,13 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const ctx = octx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, overlay.width, overlay.height);
-    if (!live || live.kind === 'pick') return;
-    const t = viewMatrix(view);
-    if (live.kind === 'shape') drawItem(ctx, { ...live.item, transform: t }, deps.assets); // a few dozen points at most
-    else live.preview.render(ctx, t, live.predicted); // incremental: only the new segment is drawn each frame
+    if (live && (live.kind === 'stroke' || live.kind === 'erase' || live.kind === 'shape')) {
+      const t = viewMatrix(view);
+      if (live.kind === 'shape') drawItem(ctx, { ...live.item, transform: t }, deps.assets); // a few dozen points at most
+      else live.preview.render(ctx, t, live.predicted); // incremental: only the new segment is drawn each frame
+    }
+    sel.draw(ctx);
+    placeBar();
   }
 
   const tracker = new PenTracker(stage, {

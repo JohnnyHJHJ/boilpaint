@@ -1,4 +1,4 @@
-import { distToSegment, itemBounds, itemPolylines, mul, pointInPolygon, segmentsIntersect } from './geometry';
+import { distToSegment, itemBounds, itemPolylines, mul, scaleOf, pointInPolygon, segmentsIntersect } from './geometry';
 import type { DrawingLayer, Mat2D } from './types';
 
 function polyArea(poly: number[]): number {
@@ -25,7 +25,7 @@ export function lassoSelect(layer: DrawingLayer, poly: number[], tapRadius = 12)
         if (tx >= b.x && tx <= b.x + b.w && ty >= b.y && ty <= b.y + b.h) return [it.id];
         continue;
       }
-      const reach = tapRadius + it.size / 2;
+      const reach = tapRadius + (it.size / 2) * scaleOf(it.transform);
       for (const pl of itemPolylines(it)) {
         if (pl.length === 2 && Math.hypot(tx - pl[0], ty - pl[1]) <= reach) return [it.id];
         for (let i = 0; i + 3 < pl.length; i += 2) {

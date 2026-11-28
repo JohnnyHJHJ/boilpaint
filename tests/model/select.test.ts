@@ -58,3 +58,18 @@ describe('transformItems', () => {
     expect(layer.items[0].transform).toEqual(IDENTITY);
   });
 });
+
+describe('transform scale and hit padding', () => {
+  test('itemBounds padding scales with the transform', () => {
+    const it: StrokeItem = { ...stroke('s', [0, 0, 10, 0]), size: 10, transform: [3, 0, 0, 3, 0, 0] };
+    const b = itemBounds(it);
+    expect(b.x).toBeCloseTo(-15);
+    expect(b.w).toBeCloseTo(30 + 30);
+  });
+  test('tap reach grows with a scaled stroke', () => {
+    const it: StrokeItem = { ...stroke('s', [0, 0, 100, 0]), size: 20, transform: [3, 0, 0, 3, 0, 0] };
+    // rendered half-thickness is 30; tap 35 px away (reach 12 + 30 = 42) still hits
+    expect(lassoSelect(mk([it]), [150, 35, 150, 35, 150, 35])).toEqual(['s']);
+    expect(lassoSelect(mk([it]), [150, 60, 150, 60, 150, 60])).toEqual([]);
+  });
+});

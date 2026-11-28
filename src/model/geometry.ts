@@ -55,7 +55,12 @@ export function itemPolylines(it: Item): number[][] {
   return out;
 }
 
-/** Bounds after transform, including half the brush size (strokes/shapes/erase; fills have no padding). */
+/** Uniform scale factor of a transform: sqrt(|det|). */
+export function scaleOf(m: Mat2D): number {
+  return Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
+}
+
+/** Bounds after transform, including half the brush size times the transform's scale (strokes/shapes/erase; fills have no padding). */
 export function itemBounds(it: DrawItem): Rect {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const pl of itemPolylines(it)) {
@@ -67,7 +72,7 @@ export function itemBounds(it: DrawItem): Rect {
     }
   }
   if (minX === Infinity) return { x: 0, y: 0, w: 0, h: 0 };
-  const pad = it.kind === 'fill' ? 0 : it.size / 2;
+  const pad = it.kind === 'fill' ? 0 : (it.size / 2) * scaleOf(it.transform);
   return { x: minX - pad, y: minY - pad, w: maxX - minX + 2 * pad, h: maxY - minY + 2 * pad };
 }
 
