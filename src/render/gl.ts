@@ -100,6 +100,28 @@ export function uploadSub(gl: GL, tex: WebGLTexture, src: OffscreenCanvas | HTML
   gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
 }
 
+let regionCanvas: OffscreenCanvas | null = null;
+
+/**
+ * Refill only box [x0, y0, x1, y1) of a createCanvasTexture texture from the same box of a same-size canvas.
+ * The box is copied into a box-sized canvas first (an exact premultiplied copy), so no sub-rectangle unpack is needed.
+ */
+export function uploadRegion(gl: GL, tex: WebGLTexture, src: OffscreenCanvas, box: [number, number, number, number]): void {
+  const [x0, y0, x1, y1] = box;
+  const w = x1 - x0, h = y1 - y0;
+  if (w <= 0 || h <= 0) return;
+  regionCanvas ??= new OffscreenCanvas(w, h);
+  if (regionCanvas.width !== w || regionCanvas.height !== h) { regionCanvas.width = w; regionCanvas.height = h; }
+  const g = regionCanvas.getContext('2d')!;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalAlpha = 1;
+  g.globalCompositeOperation = 'copy';
+  g.drawImage(src, x0, y0, w, h, 0, 0, w, h);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  setUnpack(gl);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, x0, y0, gl.RGBA, gl.UNSIGNED_BYTE, regionCanvas);
+}
+
 /**
  * Upload an ImageBitmap as premultiplied, top-down texels regardless of how the bitmap was decoded.
  * Contract: assets should come from decodeBitmap (premultiplied, no colorspace conversion, no orientation
