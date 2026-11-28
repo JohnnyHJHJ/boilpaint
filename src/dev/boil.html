@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Boilpaint boil (dev)</title>
+  <style>
+    html, body { margin: 0; height: 100%; font: 13px sans-serif; color: #222; }
+    body { display: flex; flex-direction: column; background-color: #e9e6df; background-image: radial-gradient(#b9b3a6 1px, transparent 1px); background-size: 16px 16px; }
+    #bar { display: flex; gap: 16px; align-items: center; padding: 8px 12px; background: #fffc; flex-wrap: wrap; }
+    #bar label { display: flex; gap: 6px; align-items: center; }
+    #bar output { min-width: 2.5em; font-variant-numeric: tabular-nums; }
+    #wrap { position: relative; flex: 1; min-height: 0; }
+    #c { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .tag { position: absolute; transform: translate(-50%, -100%); background: #fffd; padding: 1px 6px; border-radius: 4px; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <label>strength <input id="strength" type="range" min="0" max="100" value="50" /><output id="strengthOut">50</output></label>
+    <label>hold (on Ns) <input id="hold" type="range" min="1" max="4" value="3" /><output id="holdOut">3</output></label>
+    <label>frames <input id="frames" type="range" min="2" max="8" value="3" /><output id="framesOut">3</output></label>
+    <span>boil frame <output id="frameOut">0</output></span>
+  </div>
+  <div id="wrap"><canvas id="c"></canvas></div>
+  <script type="module" src="./boil.ts"></script>
+</body>
+</html>
