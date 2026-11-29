@@ -45,9 +45,10 @@ export const FILL_GROW_PX = 2;
 
 /**
  * Grow a flood result by `r` px (4-connected steps, so it never jumps a 1 px diagonal line), with the crop box
- * grown to match and clamped to the w×h image. It only grows into pixels of `rgba` that aren't fully opaque:
- * the soft (anti-aliased) edge of a line gets covered, a line's solid core never does, and nothing leaks past it.
+ * grown to match and clamped to the w×h image. It only grows into soft fringe pixels of `rgba` (alpha < SOFT_ALPHA):
+ * the anti-aliased edge of a line gets covered, a line's core never does (even at 0.9 or reduced opacity), and nothing leaks past it.
  */
+export const SOFT_ALPHA = 128;
 export function growFill(res: FloodResult, rgba: Uint8ClampedArray, w: number, h: number, r = FILL_GROW_PX): FloodResult {
   if (r <= 0) return res;
   const x0 = Math.max(0, res.x - r), y0 = Math.max(0, res.y - r);
@@ -59,7 +60,7 @@ export function growFill(res: FloodResult, rgba: Uint8ClampedArray, w: number, h
       if (res.mask[row * res.w + col]) cur[(row + res.y - y0) * mw + col + res.x - x0] = 255;
     }
   }
-  const open = (col: number, row: number) => rgba[((row + y0) * w + col + x0) * 4 + 3] < 255;
+  const open = (col: number, row: number) => rgba[((row + y0) * w + col + x0) * 4 + 3] < SOFT_ALPHA;
   for (let step = 0; step < r; step++) {
     const next = cur.slice();
     for (let row = 0; row < mh; row++) {

@@ -142,6 +142,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     pushGL();
   } catch (e) {
     compositor?.dispose();
+    // The constructor may have thrown after taking the context: release it so it isn't leaked.
+    try { glCanvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* nothing to release */ }
     popover.dispose();
     shell.remove();
     throw e;
@@ -750,6 +752,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
 
   const tick = (now: number) => {
     if (closed) return;
+    raf = requestAnimationFrame(tick); // first, so a throw below can't stop the loop for good
     const bf = boilFrameAt(Math.floor((now * 24) / 1000), p.timing);
     if (glLost || exporting) {
       // nothing to draw with (lost), or nothing to draw (suspended for the export): the canvas keeps its last frame
@@ -759,7 +762,6 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       dirty = false;
     }
     if (overlayDirty) { drawOverlay(); overlayDirty = false; }
-    raf = requestAnimationFrame(tick);
   };
   raf = requestAnimationFrame(tick);
 

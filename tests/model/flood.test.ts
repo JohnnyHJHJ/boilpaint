@@ -48,7 +48,7 @@ describe('floodFill', () => {
 
 describe('growFill', () => {
   const T: Px = [0, 0, 0, 0]; // transparent
-  const soft: Px = [0, 0, 0, 128]; // a line's anti-aliased edge
+  const soft: Px = [0, 0, 0, 60]; // a line's anti-aliased edge (fringe: alpha < 128)
   const at = (r: { mask: Uint8Array; x: number; y: number; w: number; h: number }, x: number, y: number) =>
     x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h ? 0 : r.mask[(y - r.y) * r.w + (x - r.x)];
 
@@ -78,6 +78,22 @@ describe('growFill', () => {
     expect(at(g, 4, 1)).toBe(255); // seam pixel now filled
     expect(at(g, 5, 1)).toBe(0); // line core untouched
     expect(at(g, 6, 1)).toBe(0); // no leak to the other side
+  });
+
+  test('does not cover a pencil line of alpha 230 (0.9)', () => {
+    const pencil: Px = [0, 0, 0, 230];
+    const px = image(10, 3, (x) => (x === 4 ? pencil : T));
+    const g = growFill(floodFill(px, 10, 3, 1, 1)!, px, 10, 3);
+    expect(at(g, 3, 1)).toBe(255);
+    expect(at(g, 4, 1)).toBe(0);
+    expect(at(g, 5, 1)).toBe(0);
+  });
+
+  test('covers an alpha-60 fringe next to the filled region', () => {
+    const px = image(10, 3, (x) => (x === 4 ? [0, 0, 0, 60] : x === 5 ? [0, 0, 0, 230] : T));
+    const g = growFill(floodFill(px, 10, 3, 1, 1, 10)!, px, 10, 3);
+    expect(at(g, 4, 1)).toBe(255);
+    expect(at(g, 5, 1)).toBe(0);
   });
 
   test('r = 0 returns the result unchanged', () => {
