@@ -25,12 +25,25 @@ void main() {
   gl_Position = vec4(p.xy, 0.0, 1.0);
 }`;
 
+/** The artboard, multiplied by the paper tile (uPaperK = 0: no paper). */
 export const QUAD_FS = /* glsl */ `#version 300 es
 precision highp float;
 uniform sampler2D uTex;
+uniform sampler2D uPaper;
+uniform float uPaperK;
+uniform vec2 uCanvasSize;
+uniform vec2 uPaperOff;
+uniform float uPaperSize;
 in vec2 vUV;
 out vec4 outColor;
-void main() { outColor = texture(uTex, vUV); }`;
+void main() {
+  vec4 c = texture(uTex, vUV);
+  if (uPaperK > 0.0) {
+    vec3 t = texture(uPaper, (vUV * uCanvasSize + uPaperOff) / uPaperSize).rgb;
+    c.rgb *= mix(vec3(1.0), t, uPaperK);
+  }
+  outColor = c;
+}`;
 
 /** Copies a canvas-sized premultiplied texture 1:1, scaled by opacity (layer → composite). */
 export const LAYER_FS = /* glsl */ `#version 300 es

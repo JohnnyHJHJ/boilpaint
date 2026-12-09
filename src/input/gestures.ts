@@ -1,4 +1,4 @@
-export type GestureEvent = 'undo' | 'redo';
+export type GestureEvent = 'undo' | 'redo' | 'focus';
 export interface Transform { dx: number; dy: number; scale: number; cx: number; cy: number }
 
 const TAP_MS = 250;
@@ -64,6 +64,7 @@ export class GestureTracker {
     const tap = !this.moved && t - this.startT <= TAP_MS && t - this.penAt >= PEN_TAP_QUIET_MS;
     if (tap && this.maxCount === 2) return 'undo';
     if (tap && this.maxCount === 3) return 'redo';
+    if (tap && this.maxCount === 4) return 'focus';
     return null;
   }
 

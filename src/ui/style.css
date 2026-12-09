@@ -65,6 +65,46 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
   background: var(--bp-rail); border-radius: 36px; max-height: calc(100% - 100px); overflow: visible;
 }
 .bp-rail-gap { height: 8px; }
+.bp-rail-tools { display: flex; flex-direction: column; align-items: inherit; gap: 2px; }
+
+/* size slider + brush chip at the foot of the rail */
+.bp-sizebox { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 60px; margin-top: 10px; }
+.bp-vrange {
+  writing-mode: vertical-lr; direction: rtl; /* up = bigger */
+  width: 30px; height: 132px; margin: 0; accent-color: var(--bp-accent); touch-action: none; cursor: pointer;
+}
+.bp-chipinfo {
+  width: 58px; border: 0; border-radius: 14px; background: #fff; padding: 6px 2px 5px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; gap: 2px; touch-action: manipulation;
+  box-shadow: 0 1px 0 rgba(43, 40, 64, 0.12);
+}
+.bp-chipdot {
+  display: block; border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(43, 40, 64, 0.35);
+  min-width: 4px; min-height: 4px; margin: 2px 0;
+}
+.bp-chipdot.square { border-radius: 1px; }
+.bp-chipsize { font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
+.bp-chipboil { font-size: 10px; font-weight: 700; color: var(--bp-soft); line-height: 1.1; text-align: center; max-width: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* brush picker row in the brush popover */
+.bp-brushrow { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; background: #f6f5fb; border-radius: 14px; padding: 4px; }
+.bp-brushpick { height: 44px; border: 0; background: none; border-radius: 10px; padding: 0; cursor: pointer; display: grid; place-items: center; touch-action: manipulation; }
+.bp-brushpick svg { width: 34px; height: 34px; image-rendering: pixelated; }
+.bp-brushpick.on { background: #fff; box-shadow: inset 0 0 0 2px var(--bp-accent); }
+
+/* left-handed: tools on the right, colors on the left */
+.bp-lefty .bp-rail { left: auto; right: 16px; align-items: flex-end; }
+.bp-lefty .bp-tool { transform-origin: right center; }
+.bp-lefty .bp-tool:hover { transform: translateX(-3px); }
+.bp-lefty .bp-tool.active { transform: translateX(-10px) scale(1.32); }
+.bp-lefty .bp-palette { right: auto; left: 16px; }
+
+/* focus: only the canvas (and a way back) */
+.bp-unfocus { position: absolute; top: 14px; right: 14px; display: none; opacity: 0.55; }
+.bp-unfocus:hover, .bp-unfocus:active { opacity: 1; }
+.bp-lefty .bp-unfocus { right: auto; left: 14px; }
+.bp-focus .bp-unfocus { display: grid; }
+.bp-focus .bp-topbar, .bp-focus .bp-rail, .bp-focus .bp-palette { display: none; }
 .bp-tool {
   width: 60px; height: 52px; border: 0; background: none; padding: 0; cursor: pointer; touch-action: manipulation;
   display: grid; place-items: center; transform-origin: left center;
@@ -162,7 +202,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 
 /* ---- toast ---- */
 .bp-toast {
-  position: absolute; left: 50%; bottom: 28px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
+  position: absolute; left: 50%; bottom: 84px; z-index: 5; transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
   background: var(--bp-ink); color: #fff; padding: 10px 18px; border-radius: 999px; font-weight: 700; font-size: 15px;
   transition: opacity 0.18s ease, transform 0.18s ease;
 }
@@ -175,6 +215,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
   .bp-btn svg { width: 28px; height: 28px; }
   .bp-tool { height: 42px; }
   .bp-tool svg { width: 34px; height: 34px; }
+  .bp-vrange { height: 96px; }
+  .bp-sizebox { margin-top: 6px; gap: 6px; }
   .bp-rail { padding: 8px 6px; transform: translateY(-44%); }
   .bp-palette { top: 72px; }
 }
@@ -315,3 +357,45 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 .bp-export-ready { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; padding: 12px; border-radius: 14px; background: #f1eff8; }
 .bp-export-ready[hidden] { display: none; }
 .bp-export-ready-text { flex: 1 1 auto; font-weight: 800; }
+
+/* ---- frame strip (animation) ---- */
+.bp-framebar {
+  position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+  max-width: calc(100% - 340px); box-sizing: border-box;
+  display: flex; align-items: center; gap: 6px; padding: 6px 8px;
+  background: rgba(234, 238, 248, 0.94); border-radius: 26px; box-shadow: 0 1px 0 rgba(43, 40, 64, 0.08);
+}
+.bp-fbtn {
+  flex: none; width: 40px; height: 40px; border: 0; border-radius: 50%; background: #fff; cursor: pointer;
+  font-size: 18px; font-weight: 800; color: var(--bp-ink); display: grid; place-items: center; padding: 0; touch-action: manipulation;
+}
+.bp-fbtn:disabled { opacity: 0.35; cursor: default; }
+.bp-play { background: var(--bp-accent); color: #fff; font-size: 15px; }
+.bp-play:disabled { background: #fff; color: var(--bp-ink); }
+.bp-frames {
+  display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; min-width: 0; padding: 2px;
+}
+.bp-frames::-webkit-scrollbar { display: none; }
+.bp-frame-n {
+  flex: none; min-width: 36px; height: 36px; border: 0; border-radius: 10px; background: #fff; cursor: pointer;
+  font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--bp-soft); touch-action: manipulation;
+}
+.bp-frame-n.on { background: var(--bp-accent-soft); color: var(--bp-ink); box-shadow: inset 0 0 0 2px var(--bp-accent); }
+.bp-frame-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.bp-frame-actions .bp-chip:disabled { opacity: 0.4; }
+.bp-focus .bp-framebar { display: none; }
+@media (max-height: 700px) {
+  .bp-framebar { bottom: 8px; padding: 4px 6px; }
+  .bp-fbtn { width: 34px; height: 34px; }
+  .bp-frame-n { min-width: 30px; height: 30px; }
+}
+
+/* ---- paper picker ---- */
+.bp-paper-panel { width: 316px; }
+.bp-paper-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.bp-paper-pick {
+  border: 0; background: #f6f5fb; border-radius: 12px; padding: 5px 5px 4px; cursor: pointer; touch-action: manipulation;
+  display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 12px; font-weight: 700; color: var(--bp-soft);
+}
+.bp-paper-pick.on { background: var(--bp-accent-soft); color: var(--bp-ink); box-shadow: inset 0 0 0 2px var(--bp-accent); }
+.bp-paper-swatch { width: 88px; height: 53px; border-radius: 8px; display: block; box-shadow: inset 0 0 0 1px rgba(43, 40, 64, 0.12); }

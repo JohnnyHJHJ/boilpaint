@@ -1,3 +1,4 @@
+import { frameCount, isAnimated, layerHasContent } from '../model/anim';
 import { addDrawingLayer, duplicateLayer, getLayer, mergeDown, mergeDownBlocker, moveLayer, removeLayer, updateLayer } from '../model/project';
 import type { Layer, Project } from '../model/types';
 import { drawItem, type AssetCache } from '../render/brushes';
@@ -14,6 +15,8 @@ export interface LayersCtx {
   commit(p: Project): void;
   /** Make a layer the active one (a project change, but not an undo step). */
   activate(id: string): void;
+  /** Animate a drawing layer (its drawing goes on every frame) or make it still (it keeps the frame shown). */
+  setAnimated(id: string, on: boolean): void;
 }
 
 const THUMB = 44;
@@ -42,7 +45,7 @@ function thumbnail(p: Project, l: Layer, assets: AssetCache): OffscreenCanvas | 
   return c;
 }
 
-const hasContent = (l: Layer): boolean => l.kind === 'image' || l.items.length > 0;
+const hasContent = layerHasContent;
 
 function button(label: string, text: string, cls = 'bp-lay-btn'): HTMLButtonElement {
   const b = el('button', cls, text);
@@ -204,6 +207,13 @@ export function openLayersPanel(anchor: HTMLElement, ctx: LayersCtx): () => void
   function renderExtra(p: Project): void {
     extra.replaceChildren();
     const l = getLayer(p, p.activeLayerId);
+    if (l?.kind === 'drawing' && frameCount(p) > 1) {
+      extra.appendChild(el('div', 'bp-row-label bp-sub', 'Frames'));
+      const labels = { still: 'Same on every frame', anim: 'Animated' };
+      extra.appendChild(chips<'still' | 'anim'>(['still', 'anim'], labels, isAnimated(l) ? 'anim' : 'still', (v) => ctx.setAnimated(l.id, v === 'anim')));
+      if (isAnimated(l)) extra.appendChild(el('p', 'bp-note', 'Making it the same on every frame keeps only the frame you see.'));
+      return;
+    }
     if (!l || l.kind !== 'image') return;
     extra.appendChild(el('div', 'bp-row-label bp-sub', 'Boil'));
     extra.appendChild(chips(BOIL_TYPES, BOIL_LABELS, l.boil.type, (t) => {

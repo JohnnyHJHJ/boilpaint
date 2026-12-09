@@ -192,3 +192,35 @@ export class PenTracker {
     return out;
   }
 }
+
+/**
+ * Keeps palms off the buttons around the canvas: a touch on `el` that is palm-sized, or that lands while the pen is in
+ * use, never presses anything (its press and the click that follows are swallowed). Returns a function that removes it.
+ */
+export function guardTouches(el: HTMLElement, penActive: () => boolean): () => void {
+  const blocked = new Set<number>();
+  let lastBlockAt = -Infinity;
+  const stop = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
+  const onDown = (e: PointerEvent) => {
+    if (e.pointerType !== 'touch' || !(isPalm(e) || penActive())) return;
+    blocked.add(e.pointerId);
+    lastBlockAt = performance.now();
+    stop(e);
+  };
+  const onMoveUp = (e: PointerEvent) => {
+    if (!blocked.has(e.pointerId)) return;
+    if (e.type !== 'pointermove') setTimeout(() => blocked.delete(e.pointerId), 0); // the click comes right after the up
+    stop(e);
+  };
+  const onClick = (e: MouseEvent) => {
+    const id = (e as PointerEvent).pointerId;
+    // Chrome gives clicks the pointerId of the touch; without one, fall back to "right after a blocked press".
+    if ((typeof id === 'number' && id >= 0) ? blocked.has(id) : performance.now() - lastBlockAt < 700) stop(e);
+  };
+  const types: Array<[string, EventListener]> = [
+    ['pointerdown', onDown as EventListener], ['pointermove', onMoveUp as EventListener], ['pointerup', onMoveUp as EventListener],
+    ['pointercancel', onMoveUp as EventListener], ['click', onClick as EventListener], ['contextmenu', onClick as EventListener],
+  ];
+  for (const [t, f] of types) el.addEventListener(t, f, true);
+  return () => { for (const [t, f] of types) el.removeEventListener(t, f, true); };
+}

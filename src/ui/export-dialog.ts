@@ -1,6 +1,6 @@
 import { exportGif, gifSize } from '../export/gif';
 import { ContextLostError, canExportMp4, exportMp4, exportPng, planExport } from '../export/mp4';
-import { loopVideoFrames } from '../model/timing';
+import { projectLoopFrames } from '../model/anim';
 import type { Project } from '../model/types';
 import type { AssetCache } from '../render/brushes';
 import { button, modal } from './projects';
@@ -23,7 +23,7 @@ const safeName = (name: string) => name.replace(/[\\/:*?"<>|]+/g, '_').trim() ||
  * Modal, so the editor can't be drawn on while it is open; it can't be dismissed mid-export except by Cancel.
  * `onClose` runs when the dialog closes (however it closes).
  */
-export function openExportDialog(p: Project, assets: AssetCache, onClose?: () => void): void {
+export function openExportDialog(p: Project, assets: AssetCache, onClose?: () => void, pngCel = 0): void {
   let busy: AbortController | null = null;
   let pngBusy = false;
   let mp4Ok = false;
@@ -79,7 +79,7 @@ export function openExportDialog(p: Project, assets: AssetCache, onClose?: () =>
   };
   const update = () => {
     const plan = planExport(p, seconds());
-    const loops = plan.frames / loopVideoFrames(p.timing);
+    const loops = plan.frames / projectLoopFrames(p);
     willText.textContent = `Will export ${plan.seconds.toFixed(3)} s (${loops} ${loops === 1 ? 'loop' : 'loops'})`;
     warn.hidden = plan.seconds <= LONG_EXPORT_S;
     warn.textContent = 'Long videos are saved at lower quality to fit in memory.';
@@ -162,7 +162,7 @@ export function openExportDialog(p: Project, assets: AssetCache, onClose?: () =>
     } catch (e) {
       if ((e as DOMException)?.name !== 'AbortError') {
         console.error(ext + ' export failed', e);
-        showError(failText(e, failMsg));
+        showError(e instanceof Error && e.message === 'GIF too long' ? 'This loop is too long for a GIF. Use MP4.' : failText(e, failMsg));
       }
     } finally {
       busy = null;
@@ -180,7 +180,7 @@ export function openExportDialog(p: Project, assets: AssetCache, onClose?: () =>
     setBusy(true);
     let blob: Blob | null = null;
     try {
-      blob = await exportPng(p, assets, 0);
+      blob = await exportPng(p, assets, 0, pngCel);
     } catch (e) {
       console.error('png export failed', e);
       showError(failText(e, "The picture didn't render."));

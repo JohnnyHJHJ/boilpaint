@@ -80,7 +80,7 @@ export interface PalettePanel {
   noteUsed(c: string): void;
 }
 
-export function buildPalette(popover: Popover, onColor: (c: string) => void): PalettePanel {
+export function buildPalette(popover: Popover, onColor: (c: string) => void, pickerSide: () => 'left' | 'right' = () => 'left'): PalettePanel {
   const saved = load();
   let current = saved.current;
   let recent = saved.recent;
@@ -172,7 +172,7 @@ export function buildPalette(popover: Popover, onColor: (c: string) => void): Pa
 
   top.addEventListener('click', () => {
     if (popover.isFor(top)) { popover.close(); return; }
-    popover.open(top, hsvPicker(current, (c) => setColor(c, true)), 'left');
+    popover.open(top, hsvPicker(current, (c) => setColor(c, true)), pickerSide());
   });
 
   renderRecent();

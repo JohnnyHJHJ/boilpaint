@@ -24,6 +24,11 @@ The app lives at https://johnnyhjhj.github.io/boilpaint/
 - [ ] **Hover ring:** hover the pen just above the screen with a brush picked. A ring the size of the brush follows the pen.
 - [ ] **Hold to pick a color:** press the pen on a color and hold it still for about half a second. A ring shows the picked color, and nothing is drawn. Slide while holding to pick another spot.
 - [ ] **Three-finger size:** put three fingers down and slide them up. The brush gets bigger, with the size shown mid-screen. Slide down and it gets smaller. A three-finger tap should still redo.
+- [ ] **Palm on the colors:** rest your palm on the colors while drawing. The color should not change. A finger tap on a color still picks it.
+- [ ] **Brushes slot:** the top tool shows your brush. Tap it again to see all six brushes and their settings.
+- [ ] **Size slider:** slide the bar at the foot of the tools up and down. The size number and the ring mid-screen follow it. Tap the chip under it for the brush settings.
+- [ ] **Swap sides:** tap ⇄ at the top. Tools move to the right and colors to the left; tap again to go back.
+- [ ] **Focus:** tap the corners button at the top right. Only the canvas shows. Tap the small button in the corner, or tap with four fingers, to get the tools back.
 - [ ] **Lasso fill:** pick the orange lasso tool and draw a loop. The inside fills with the current color.
 - [ ] **New boils:** try Wiggle, Scratch, Shake, Chalk and Echo, and Strength up to 300.
 
@@ -32,6 +37,17 @@ The app lives at https://johnnyhjhj.github.io/boilpaint/
 - [ ] **MP4:** export a 30 second MP4. When it says "Your video is ready", tap **Share** and send it through a messaging app (Messenger, Viber, anything). Open it on the other end and check it plays. Export again and tap **Save to device**: it should land in Downloads.
 - [ ] **GIF:** tap **GIF** in Export. Share it to a chat app. It should loop forever.
 - Note: .boil backups (Save as file) always download to Downloads rather than opening the share sheet, because Chrome can't share that kind of file.
+
+## 4b. Animation
+- [ ] **Frames:** draw something, tap **+** in the strip at the bottom, and draw the next pose. The last frame shows faintly in red (onion skin). Make 3–4 frames and tap ▶. It plays; touching the canvas with the pen stops it.
+- [ ] **Background:** add a layer, pick **Same on every frame** for it in Layers, and draw a background. It shows on every frame.
+- [ ] **⋯ menu:** try Duplicate, Move, Delete, onion skin off/on, and a different speed.
+- [ ] **Export:** export an MP4 and a GIF of the animation. Both loop smoothly, with the boil on top.
+
+## 4c. Paper
+- [ ] Tap the **paper** button (top left) and try each paper. The grain shows on the canvas, the projects thumbnail, and exports.
+- [ ] Change the strength. Set **Moves** and check that the grain shifts with the boil; **Still** keeps it fixed.
+- [ ] The eyedropper still picks the true color, not the paper-tinted one.
 
 ## 5. Updates
 When I improve the app, you get the new version like this:

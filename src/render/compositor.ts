@@ -11,11 +11,15 @@ import {
 import { RunRaster, runCacheKey, type Box } from './raster';
 import { BOIL, BOIL_TYPES, FULLSCREEN_VS, LAYER_FS, MAX_STRENGTH, QUAD_FS, QUAD_VS, boilFragment, effectPad } from './shaders';
 import type { View } from './view';
+import { PAPER_TILE, paperOffset, paperScale, paperTile } from './paper';
+import type { PaperType } from '../model/types';
 
 const BOIL_UNIFORMS = ['uTex', 'uInv', 'uSrcSize', 'uPost', 'uSeed', 'uStrength', 'uPhase', 'uOpacity'];
 
 /** Flipbook budget: all boil frames' composites are cached while they fit in this many bytes. */
 export const FLIPBOOK_BUDGET_BYTES = 256 * 1024 * 1024;
+/** Memory for the drawings of animation frames not on screen, kept so playback doesn't redraw them each frame. */
+export const CEL_CACHE_BYTES = 192 * 1024 * 1024;
 /** Run textures kept for reuse after their run is pruned (each is canvas-sized). */
 const SPARE_TEXTURES = 1;
 
@@ -115,13 +119,16 @@ export class Compositor {
   private spareTextures: WebGLTexture[] = [];
 
   private lastFrame = 0; // boil frame index last rendered
+  private paper: { type: PaperType; tex: WebGLTexture } | null = null; // the paper tile on the GPU
+  private celUse = new Map<string, number>(); // layer state key -> last use (higher = newer), for animation frames
+  private useClock = 0;
   private disposed = false;
 
   constructor(canvas: HTMLCanvasElement | OffscreenCanvas) {
     const gl = (this.gl = getGL(canvas));
     for (const t of BOIL_TYPES) this.boilProgs.set(t, createProgram(gl, FULLSCREEN_VS, boilFragment(t), BOIL_UNIFORMS));
     this.layerProg = createProgram(gl, FULLSCREEN_VS, LAYER_FS, ['uTex', 'uOpacity']);
-    this.quadProg = createProgram(gl, QUAD_VS, QUAD_FS, ['uTex', 'uCanvasSize', 'uToClip']);
+    this.quadProg = createProgram(gl, QUAD_VS, QUAD_FS, ['uTex', 'uCanvasSize', 'uToClip', 'uPaper', 'uPaperK', 'uPaperOff', 'uPaperSize']);
     this.vao = gl.createVertexArray()!;
   }
 
@@ -146,6 +153,7 @@ export class Compositor {
 
     const liveLayers = new Set<string>();
     const liveAssets = new Set<string>();
+    const animated = new Map<string, number>(); // animated layer id -> frame count
     for (const layer of p.layers) {
       if (!layer.visible) continue; // hidden layers hold no rasters or textures; showing one rebuilds it
       if (layer.kind === 'image') {
@@ -156,15 +164,28 @@ export class Compositor {
         }
         continue;
       }
-      liveLayers.add(layer.id);
-      let st = this.layers.get(layer.id);
-      if (!st) { st = { raster: new RunRaster(p.width, p.height), textures: new Map(), runs: [], bake: null }; this.layers.set(layer.id, st); }
+      const key = Compositor.stateKey(layer);
+      liveLayers.add(key);
+      if (layer.frames) { animated.set(layer.id, layer.frames.length); this.celUse.set(key, ++this.useClock); }
+      let st = this.layers.get(key);
+      if (!st) { st = { raster: new RunRaster(p.width, p.height), textures: new Map(), runs: [], bake: null }; this.layers.set(key, st); }
       this.updateLayer(st, layer.items, frames, assets);
     }
-    for (const [id, st] of this.layers) {
-      if (liveLayers.has(id)) continue;
+    // Other frames of animated layers stay cached (most recently shown first) while they fit CEL_CACHE_BYTES.
+    const keepCels = Math.max(2, Math.floor(CEL_CACHE_BYTES / (p.width * p.height * 8)));
+    const spare: string[] = [];
+    for (const key of this.layers.keys()) {
+      if (liveLayers.has(key)) continue;
+      const [id, cel] = key.split('#');
+      if (cel !== undefined && +cel < (animated.get(id) ?? 0)) spare.push(key);
+    }
+    spare.sort((a, b) => (this.celUse.get(b) ?? 0) - (this.celUse.get(a) ?? 0));
+    const keep = new Set(spare.slice(0, keepCels));
+    for (const [key, st] of this.layers) {
+      if (liveLayers.has(key) || keep.has(key)) continue;
       this.freeLayer(st);
-      this.layers.delete(id);
+      this.layers.delete(key);
+      this.celUse.delete(key);
     }
     for (const [id, tex] of this.images) if (!liveAssets.has(id)) { gl.deleteTexture(tex); this.images.delete(id); }
   }
@@ -222,6 +243,19 @@ export class Compositor {
     gl.useProgram(q.prog);
     gl.uniform1i(q.u.uTex, 0);
     gl.uniform2f(q.u.uCanvasSize, p.width, p.height);
+    // Paper is laid over the artboard here, after compositing: the eyedropper (readPixel) still sees the true colors.
+    const paper = p.paper && p.paper.strength > 0 ? this.paperTexture(p.paper.type) : null;
+    gl.uniform1f(q.u.uPaperK, paper ? Math.min(100, p.paper!.strength) / 100 : 0);
+    if (paper) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, paper);
+      gl.uniform1i(q.u.uPaper, 1);
+      const [ox, oy] = paperOffset(fi, p.paper!.moves);
+      const k = paperScale(p.width, p.height);
+      gl.uniform2f(q.u.uPaperOff, ox * k, oy * k);
+      gl.uniform1f(q.u.uPaperSize, PAPER_TILE * k);
+      gl.activeTexture(gl.TEXTURE0);
+    }
     gl.uniformMatrix3fv(q.u.uToClip, false, toClip);
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -251,6 +285,7 @@ export class Compositor {
     this.releaseAll();
     for (const prog of this.boilProgs.values()) gl.deleteProgram(prog.prog);
     this.boilProgs.clear();
+    if (this.paper) { gl.deleteTexture(this.paper.tex); this.paper = null; }
     gl.deleteProgram(this.layerProg.prog);
     gl.deleteProgram(this.quadProg.prog);
     gl.deleteVertexArray(this.vao);
@@ -260,6 +295,33 @@ export class Compositor {
   }
 
   // ---- internals ----
+
+  /** The paper tile as a repeating, mipmapped texture (one kind kept at a time). */
+  private paperTexture(type: PaperType): WebGLTexture | null {
+    if (this.paper?.type === type) return this.paper.tex;
+    const gl = this.gl;
+    if (this.paper) gl.deleteTexture(this.paper.tex);
+    this.paper = null;
+    let tile: OffscreenCanvas;
+    try { tile = paperTile(type); } catch { return null; }
+    const tex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tile);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    this.paper = { type, tex };
+    return tex;
+  }
+
+  /** Cache key of a drawing layer's render state: animated layers have one per frame (found by its item list). */
+  private static stateKey(layer: Layer): string {
+    if (layer.kind !== 'drawing' || !layer.frames) return layer.id;
+    const i = layer.frames.indexOf(layer.items);
+    return `${layer.id}#${i < 0 ? 'x' : i}`;
+  }
 
   private frameIndex(frame: number): number {
     const frames = Math.max(1, Math.floor(this.project!.timing.frames));
@@ -312,6 +374,7 @@ export class Compositor {
     const gl = this.gl;
     for (const st of this.layers.values()) this.freeLayer(st, true);
     this.layers.clear();
+    this.celUse.clear();
     for (const tex of this.images.values()) gl.deleteTexture(tex);
     this.images.clear();
     for (const tex of this.spareTextures) gl.deleteTexture(tex);
@@ -499,7 +562,7 @@ export class Compositor {
       this.boilPass(tex, layer.boil, fi, frames, runHash(layer.id), layer.opacity, mat3Of(invert(layer.transform)), layer.w, layer.h, layer.posterize);
       return;
     }
-    const st = this.layers.get(layer.id);
+    const st = this.layers.get(Compositor.stateKey(layer));
     if (!st) return;
     const baked = st.bake && st.bake.bounds ? st.bake : null;
     const texByKey = new Map<string, WebGLTexture>();

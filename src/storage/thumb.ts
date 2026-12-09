@@ -1,3 +1,5 @@
+import { paperScale, paperTile } from '../render/paper';
+import { atFrame } from '../model/anim';
 import type { Mat2D, Project } from '../model/types';
 import { drawItem, type AssetCache } from '../render/brushes';
 
@@ -34,7 +36,7 @@ export async function makeThumb(p: Project, assets: AssetCache): Promise<Blob | 
     g.fillRect(0, 0, w, h);
     g.imageSmoothingQuality = 'high';
     let layerCanvas: OffscreenCanvas | null = null;
-    for (const l of p.layers) {
+    for (const l of atFrame(p, 0).layers) { // an animation's thumbnail is its first frame
       if (!l.visible || l.opacity <= 0) continue;
       if (l.kind === 'image') {
         const bmp = assets.get(l.asset);
@@ -57,6 +59,20 @@ export async function makeThumb(p: Project, assets: AssetCache): Promise<Blob | 
       g.globalAlpha = l.opacity;
       g.drawImage(layerCanvas, 0, 0);
       g.restore();
+    }
+    if (p.paper && p.paper.strength > 0) {
+      try {
+        const pat = g.createPattern(paperTile(p.paper.type), 'repeat');
+        if (pat) {
+          const s = k * paperScale(p.width, p.height);
+          pat.setTransform(new DOMMatrix([s, 0, 0, s, 0, 0]));
+          g.setTransform(1, 0, 0, 1, 0, 0);
+          g.globalCompositeOperation = 'multiply';
+          g.globalAlpha = Math.min(100, p.paper.strength) / 100;
+          g.fillStyle = pat;
+          g.fillRect(0, 0, w, h);
+        }
+      } catch { /* the thumbnail just goes without paper */ }
     }
     return await out.convertToBlob({ type: 'image/png' });
   } catch (e) {

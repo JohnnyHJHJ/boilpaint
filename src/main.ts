@@ -1,3 +1,4 @@
+import { layerHasContent } from './model/anim';
 import './ui/style.css';
 import type { Project } from './model/types';
 import { Autosaver, getAssets, loadProject, openDb, putAsset, requestPersistence, saveProject } from './storage/db';
@@ -80,7 +81,7 @@ function say(msg: string): void {
   toastTimer = window.setTimeout(() => t!.classList.remove('show'), 2400);
 }
 
-const hasContent = (p: Project) => p.layers.some((l) => l.kind === 'image' || l.items.length > 0);
+const hasContent = (p: Project) => p.layers.some(layerHasContent);
 
 /** Fallback mode only: Back would drop the drawing, so ask first. Cancel just closes the dialog. */
 function confirmUnsaved(save: () => void, discard: () => void): void {

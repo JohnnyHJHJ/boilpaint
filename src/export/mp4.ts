@@ -1,5 +1,6 @@
 import { BufferTarget, CanvasSource, Mp4OutputFormat, Output, Quality, canEncodeVideo } from 'mediabunny';
 import { evenSize } from '../model/presets';
+import { animFrameAt, animOf, atFrame, frameCount, projectLoopFrames } from '../model/anim';
 import { boilFrameAt, roundExportLength } from '../model/timing';
 import { VIDEO_FPS, type Project } from '../model/types';
 import type { AssetCache } from '../render/brushes';
@@ -28,7 +29,7 @@ export interface ExportPlan { frames: number; seconds: number; width: number; he
 
 /** What an export of `seconds` will be: whole loops, even-sized frames, a bitrate for the size. Pure. */
 export function planExport(p: Project, seconds: number): ExportPlan {
-  const { frames, seconds: s } = roundExportLength(seconds, p.timing);
+  const { frames, seconds: s } = roundExportLength(seconds, projectLoopFrames(p));
   const [width, height] = evenSize(p.width, p.height);
   const quality = Math.min(12e6, Math.max(2e6, width * height * VIDEO_FPS * 0.12));
   // The whole file sits in memory (BufferTarget, then the Blob): long videos get softer instead of crashing the tab.
@@ -68,7 +69,7 @@ const nextTask = () => new Promise<void>((r) => setTimeout(r, 0));
 export function exportCompositor(p: Project, assets: AssetCache): { gl: OffscreenCanvas; comp: Compositor } {
   const gl = new OffscreenCanvas(p.width, p.height); // view null renders 1:1 only at this exact buffer size
   const comp = new Compositor(gl);
-  try { comp.setProject(p, assets); } catch (e) { comp.dispose(); throw e; } // e.g. over the GPU texture limit
+  try { comp.setProject(atFrame(p, 0), assets); } catch (e) { comp.dispose(); throw e; } // e.g. over the GPU texture limit
   if (comp.isLost()) { comp.dispose(); throw new ContextLostError(); }
   return { gl, comp };
 }
@@ -84,8 +85,10 @@ export async function exportMp4(p: Project, assets: AssetCache, seconds: number,
   if (signal.aborted) throw abortError();
   const plan = planExport(p, seconds);
   const frames = Math.max(1, Math.floor(p.timing.frames));
-  const keep = frameCacheSize(frames, p.width, p.height);
-  const bitmaps = new Map<number, ImageBitmap>(); // boil frame -> render, least recently used first
+  const anim = animOf(p), cels = frameCount(p);
+  const keep = frameCacheSize(frames * cels, p.width, p.height);
+  const bitmaps = new Map<number, ImageBitmap>(); // animation frame × boil frame -> render, least recently used first
+  let shownCel = 0; // the animation frame the export compositor holds
   let comp: Compositor | null = null;
   let output: Output | null = null;
   let started = false;
@@ -107,13 +110,16 @@ export async function exportMp4(p: Project, assets: AssetCache, seconds: number,
     for (let f = 0; f < plan.frames; f++) {
       if (signal.aborted) throw abortError();
       const bf = boilFrameAt(f, p.timing);
-      let bmp = bitmaps.get(bf);
-      if (bmp) { bitmaps.delete(bf); bitmaps.set(bf, bmp); }
+      const cel = cels > 1 ? animFrameAt(f, anim) : 0;
+      const key = cel * frames + bf;
+      let bmp = bitmaps.get(key);
+      if (bmp) { bitmaps.delete(key); bitmaps.set(key, bmp); }
       else {
+        if (cel !== shownCel) { comp.setProject(atFrame(p, cel), assets); shownCel = cel; }
         comp.render(bf, null);
         if (comp.isLost()) throw new ContextLostError();
         bmp = ex.gl.transferToImageBitmap();
-        bitmaps.set(bf, bmp);
+        bitmaps.set(key, bmp);
         while (bitmaps.size > keep) {
           const [old, b] = bitmaps.entries().next().value!;
           b.close();
@@ -145,10 +151,11 @@ export async function exportMp4(p: Project, assets: AssetCache, seconds: number,
   }
 }
 
-/** One boil frame of the project at full size as a PNG. */
-export async function exportPng(p: Project, assets: AssetCache, boilFrame = 0): Promise<Blob> {
+/** One boil frame (of animation frame `cel`) of the project at full size as a PNG. */
+export async function exportPng(p: Project, assets: AssetCache, boilFrame = 0, cel = 0): Promise<Blob> {
   const { gl, comp } = exportCompositor(p, assets);
   try {
+    if (cel) comp.setProject(atFrame(p, cel), assets);
     comp.render(boilFrame, null);
     if (comp.isLost()) throw new ContextLostError();
     const bmp = gl.transferToImageBitmap();

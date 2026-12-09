@@ -11,7 +11,9 @@ export type SettingsKey = BrushId | 'eraser';
 export type AllSettings = Record<SettingsKey, BrushSettings>;
 
 export const BRUSHES: BrushId[] = ['pencil', 'pen', 'marker', 'crayon', 'spray', 'pixel'];
-export const RAIL_TOOLS: ToolId[] = [...BRUSHES, 'eraser', 'fill', 'lasso', 'eyedropper', 'shape'];
+/** What the rail shows: one slot for all brushes (it wears the current brush), then the other tools. */
+export type RailSlot = 'brush' | 'eraser' | 'fill' | 'lasso' | 'eyedropper' | 'shape';
+export const RAIL_SLOTS: RailSlot[] = ['brush', 'eraser', 'fill', 'lasso', 'eyedropper', 'shape'];
 export { BOIL_LABELS, BOIL_TYPES, MAX_STRENGTH };
 export const SETTINGS_KEY = 'boilpaint.brushes.v1';
 export const MIN_SIZE = 1;
@@ -96,21 +98,37 @@ export function iconButton(icon: keyof typeof ICONS, label: string, cls = 'bp-bt
   return b;
 }
 
-/** The left tool rail. Tapping a tool selects it; tapping the active tool calls onReselect (opens its popover). */
-export function buildRail(onPick: (t: ToolId, btn: HTMLElement) => void): { root: HTMLElement; setActive(t: ToolId): void } {
+/** The tool rail. Tapping a slot selects it; tapping the active slot opens its settings (onPick decides). */
+export function buildRail(onPick: (slot: RailSlot, btn: HTMLElement) => void): {
+  root: HTMLElement; tools: HTMLElement; setActive(t: ToolId, brush: BrushId): void;
+} {
   const root = el('nav', 'bp-rail');
-  const buttons = new Map<ToolId, HTMLButtonElement>();
-  for (const t of RAIL_TOOLS) {
-    const b = iconButton(t, LABELS[t], 'bp-tool');
-    b.dataset.tool = t;
-    b.addEventListener('click', () => onPick(t, b));
-    if (t === 'eraser') root.appendChild(el('div', 'bp-rail-gap'));
-    buttons.set(t, b);
-    root.appendChild(b);
+  const tools = el('div', 'bp-rail-tools');
+  root.appendChild(tools);
+  const buttons = new Map<RailSlot, HTMLButtonElement>();
+  for (const slot of RAIL_SLOTS) {
+    const b = iconButton(slot === 'brush' ? 'pen' : slot, slot === 'brush' ? 'Brushes' : LABELS[slot], 'bp-tool');
+    b.dataset.tool = slot;
+    b.addEventListener('click', () => onPick(slot, b));
+    if (slot === 'eraser') tools.appendChild(el('div', 'bp-rail-gap'));
+    buttons.set(slot, b);
+    tools.appendChild(b);
   }
+  let shown: BrushId = 'pen';
   return {
     root,
-    setActive(t) { for (const [id, b] of buttons) b.classList.toggle('active', id === t); },
+    tools,
+    setActive(t, brush) {
+      const brushBtn = buttons.get('brush')!;
+      if (brush !== shown) {
+        shown = brush;
+        brushBtn.innerHTML = ICONS[brush];
+      }
+      brushBtn.title = `${LABELS[brush]} (tap again for all brushes)`;
+      brushBtn.setAttribute('aria-label', `${LABELS[brush]}, brushes`);
+      brushBtn.dataset.brush = brush;
+      for (const [slot, b] of buttons) b.classList.toggle('active', slot === 'brush' ? isBrush(t) : slot === t);
+    },
   };
 }
 

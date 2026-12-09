@@ -13,7 +13,7 @@ export class Popover {
   get isOpen(): boolean { return this.box !== null; }
   isFor(anchor: HTMLElement): boolean { return this.anchor === anchor; }
 
-  open(anchor: HTMLElement, content: HTMLElement, side: 'right' | 'left' | 'below', onClose?: () => void): void {
+  open(anchor: HTMLElement, content: HTMLElement, side: 'right' | 'left' | 'below' | 'above', onClose?: () => void): void {
     this.close();
     const box = document.createElement('div');
     box.className = 'bp-popover bp-pop-' + side;
@@ -36,13 +36,13 @@ export class Popover {
     document.removeEventListener('pointerdown', this.onDocDown, true);
   }
 
-  private place(side: 'right' | 'left' | 'below'): void {
+  private place(side: 'right' | 'left' | 'below' | 'above'): void {
     const box = this.box!, a = this.anchor!.getBoundingClientRect(), h = this.host.getBoundingClientRect();
     const bw = box.offsetWidth, bh = box.offsetHeight, gap = 12, pad = 8;
     let x: number, y: number;
-    if (side === 'below') {
+    if (side === 'below' || side === 'above') {
       x = a.left + a.width / 2 - bw / 2 - h.left;
-      y = a.bottom + gap - h.top;
+      y = side === 'below' ? a.bottom + gap - h.top : a.top - gap - bh - h.top;
     } else {
       x = side === 'right' ? a.right + gap - h.left : a.left - gap - bw - h.left;
       y = a.top + a.height / 2 - bh / 2 - h.top;

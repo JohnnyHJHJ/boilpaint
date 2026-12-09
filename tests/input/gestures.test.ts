@@ -179,3 +179,12 @@ describe('GestureTracker three-finger slide', () => {
     expect(sizes).toHaveLength(0);
   });
 });
+
+describe('GestureTracker four-finger tap', () => {
+  test('four-finger tap → focus', () => {
+    const { g } = make();
+    for (const id of [1, 2, 3, 4]) g.down(id, id * 100, 100, id * 5);
+    for (const id of [1, 2, 3]) expect(g.up(id, 90)).toBeNull();
+    expect(g.up(4, 100)).toBe('focus');
+  });
+});

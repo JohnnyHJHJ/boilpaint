@@ -1,5 +1,5 @@
 import { GestureTracker } from '../input/gestures';
-import { PenTracker } from '../input/pointer';
+import { PenTracker, guardTouches } from '../input/pointer';
 import { floodFill, growFill } from '../model/flood';
 import { History } from '../model/history';
 import { mul, pointsBox } from '../model/geometry';
@@ -7,7 +7,11 @@ import { addImageLayer, appendItem, getLayer, newId, removeItems, updateLayer } 
 import { lassoSelect, transformItems } from '../model/select';
 import { boilFrameAt } from '../model/timing';
 import {
-  IDENTITY, type BrushId, type DrawingLayer, type DrawItem, type EraseItem, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
+  ANIM_FPS, MAX_ANIM_FRAMES, animFrameAt, animHold, animOf, atFrame, deleteFrame, frameCount, insertFrame, isAnimated, moveFrame,
+  setAnim, setAnimated, storeFrame,
+} from '../model/anim';
+import {
+  IDENTITY, type BrushId, type PaperType, type DrawingLayer, type DrawItem, type EraseItem, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
 } from '../model/types';
 import { decodeBitmap } from '../render/assets';
 import { drawItem, type AssetCache } from '../render/brushes';
@@ -20,9 +24,10 @@ import { LiveStroke } from './live-stroke';
 import { openExportDialog } from './export-dialog';
 import { Popover } from './popover';
 import { SelectionOverlay } from './selection';
+import { PAPER_LABELS, PAPER_TYPES, paperTile } from '../render/paper';
 import {
-  BRUSHES, BRUSH_LABELS, SHAPE_LABELS, brushPanel, buildRail, chips, el, iconButton, isBrush, loadSettings, safeStorage,
-  saveSettings, sizeToSlider, sliderToSize, type SettingsKey, type ShapeKind, type ToolId,
+  BOIL_LABELS, BRUSHES, BRUSH_LABELS, MAX_SIZE, SHAPE_LABELS, brushPanel, buildRail, chips, el, iconButton, isBrush, loadSettings,
+  safeStorage, saveSettings, sizeToSlider, sliderToSize, type RailSlot, type SettingsKey, type ShapeKind, type ToolId,
 } from './tools';
 
 export type { ToolId } from './tools';
@@ -40,6 +45,7 @@ export interface EditorDeps {
 }
 
 const TOOL_KEY = 'boilpaint.tool.v1';
+const HAND_KEY = 'boilpaint.hand.v1'; // 'left': tools on the right, colors on the left
 const HOLDS: Timing['hold'][] = [1, 2, 3, 4];
 const MIN_FRAMES = 2, MAX_FRAMES = 8;
 const DUP_OFFSET = 20; // canvas px a duplicate is nudged by
@@ -68,8 +74,13 @@ const viewMatrix = (v: View): Mat2D => {
 
 export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps): { close(): void } {
   // ---------- state ----------
-  let p = project;
-  const history = new History(p, 100);
+  // `full` is the whole project (every animation frame); `p` is the view of the frame being drawn (model/anim.ts).
+  let full = project;
+  let cur = 0; // animation frame shown
+  let p = atFrame(full, cur);
+  const history = new History(full, 100);
+  let playing = false, playT0 = 0, playV0 = 0; // playback clock: started at playT0 from video frame playV0
+  let onion: { key: string; canvas: OffscreenCanvas | null } | null = null; // cached onion-skin image
   const settings = loadSettings();
   const savedTool = loadToolState();
   let tool: ToolId = savedTool.tool;
@@ -88,6 +99,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let pickPos: [number, number] | null = null; // last eyedropper sample (canvas px), for the loupe
   let hold: { timer: number; x: number; y: number } | null = null; // pending long-press pick
   let sizing: { key: SettingsKey; pos: number } | null = null; // three-finger size slide in progress
+  let leftHanded = safeStorage()?.getItem(HAND_KEY) === 'left';
+  let focus = false; // everything but the canvas hidden
+  let fitted = true; // the view is the automatic fit (not panned or zoomed by hand), so layout changes may refit it
 
   // ---------- DOM ----------
   const shell = el('div', 'bp-editor');
@@ -107,19 +121,25 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   const layersBtn = iconButton('layers', 'Layers');
   const imageBtn = iconButton('image', 'Import image');
   const exportBtn = iconButton('export', 'Export');
-  left.append(backBtn, timingBtn);
+  const swapBtn = iconButton('swap', 'Swap sides (left-handed)');
+  const paperBtn = iconButton('paper', 'Paper');
+  const focusBtn = iconButton('focus', 'Hide everything but the canvas');
+  left.append(backBtn, timingBtn, paperBtn, swapBtn);
   center.append(selectBtn, undoBtn, redoBtn);
-  right.append(layersBtn, imageBtn, exportBtn);
+  right.append(focusBtn, layersBtn, imageBtn, exportBtn);
   top.append(left, center, right);
+  const unfocusBtn = iconButton('unfocus', 'Show the tools again', 'bp-btn bp-unfocus');
 
   const popover = new Popover(shell);
   const rail = buildRail(onRailPick);
+  const railSide = (): 'left' | 'right' => (leftHanded ? 'left' : 'right'); // popovers open toward the canvas
   const palette = buildPalette(popover, () => {
     // Choosing a swatch means "I want to paint": leave non-painting tools (but not mid eyedropper pick).
+    refreshSize(); // the chip's dot wears the color
     if (live?.kind === 'pick') return;
     if (tool === 'select' && sel.active) return; // keep the selection so Recolor can use the new color
     if (tool === 'eraser' || tool === 'select' || tool === 'eyedropper') setTool(lastBrush);
-  });
+  }, () => (leftHanded ? 'right' : 'left'));
   const toast = el('div', 'bp-toast');
   const bar = el('div', 'bp-selbar');
   const barBtn = (label: string, fn: () => void) => {
@@ -130,8 +150,33 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   };
   bar.append(barBtn('Delete', () => selDelete()), barBtn('Duplicate', () => selDuplicate()), barBtn('Recolor', () => selRecolor()));
   bar.hidden = true;
-  shell.append(stage, top, rail.root, palette.root, bar, toast);
+  // Size panel at the foot of the rail: a vertical size slider and a chip showing the brush (tap it for settings).
+  const sizeBox = el('div', 'bp-sizebox');
+  const sizeRange = el('input', 'bp-vrange');
+  sizeRange.type = 'range'; sizeRange.min = '0'; sizeRange.max = String(SLIDER_STEPS);
+  sizeRange.setAttribute('aria-label', 'Brush size');
+  const chip = el('button', 'bp-chipinfo');
+  chip.type = 'button';
+  chip.title = 'Brush settings';
+  const chipDot = el('span', 'bp-chipdot'), chipSize = el('span', 'bp-chipsize'), chipBoil = el('span', 'bp-chipboil');
+  chip.append(chipDot, chipSize, chipBoil);
+  sizeBox.append(sizeRange, chip);
+  rail.root.appendChild(sizeBox);
+
+  // Frame strip (bottom): play, the frames, add, more.
+  const frameBar = el('div', 'bp-framebar');
+  const playBtn = el('button', 'bp-fbtn bp-play');
+  playBtn.type = 'button';
+  const frameList = el('div', 'bp-frames');
+  const addFrameBtn = el('button', 'bp-fbtn', '+');
+  addFrameBtn.type = 'button'; addFrameBtn.title = 'New blank frame after this one';
+  const moreFrameBtn = el('button', 'bp-fbtn', '⋯');
+  moreFrameBtn.type = 'button'; moreFrameBtn.title = 'Frame options';
+  frameBar.append(playBtn, frameList, addFrameBtn, moreFrameBtn);
+
+  shell.append(stage, top, rail.root, palette.root, frameBar, bar, toast, unfocusBtn);
   root.appendChild(shell);
+  shell.classList.toggle('bp-lefty', leftHanded);
 
   const octx = overlay.getContext('2d')! as unknown as OffscreenCanvasRenderingContext2D;
 
@@ -198,7 +243,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   // ---------- project changes ----------
   let refreshLayers: (() => void) | null = null;
   function changed(): void {
-    deps.onChange(p);
+    deps.onChange(full);
+    onion = null;
+    refreshFrames();
     if (sel.isImage && !sel.dragging) sel.clear(); // the layer or its transform may have changed
     pushGL();
     syncSelect();
@@ -206,19 +253,172 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     refreshLayers?.();
   }
 
+  /** An edit of the frame being drawn (`next` is a frame view): one undo step. */
   function commitProject(next: Project): void {
     if (next === p) return;
-    p = next;
-    history.push(p);
+    full = storeFrame(next, cur);
+    p = atFrame(full, cur);
+    history.push(full);
     changed();
   }
 
-  /** Timing is a project setting, not an edit: undo/redo keep the current timing. */
+  /** An edit of the whole project (frames added, removed, moved…): one undo step. */
+  function commitFull(next: Project): void {
+    if (next === full) return;
+    endSelection(true);
+    full = next;
+    cur = Math.min(cur, frameCount(full) - 1);
+    p = atFrame(full, cur);
+    history.push(full);
+    changed();
+  }
+
+  /** Timing, speed and onion skin are settings, not edits: undo/redo keep the current ones. */
   function restore(r: Project | null): void {
     if (!r) return;
-    const same = r.timing.hold === p.timing.hold && r.timing.frames === p.timing.frames;
-    p = same ? r : { ...r, timing: { ...p.timing } };
+    const same = r.timing.hold === full.timing.hold && r.timing.frames === full.timing.frames;
+    let next: Project = same ? r : { ...r, timing: { ...full.timing } };
+    next = { ...next, paper: full.paper }; // paper is a setting too
+    const a = animOf(full);
+    if (next.anim || full.anim) next = setAnim(next, { fps: a.fps, onion: a.onion });
+    full = next;
+    cur = Math.min(cur, frameCount(full) - 1);
+    p = atFrame(full, cur);
     changed();
+  }
+
+  // ---------- animation frames ----------
+  function goFrame(f: number, fromPlayback = false): void {
+    const n = frameCount(full);
+    const next = ((f % n) + n) % n;
+    if (!fromPlayback) stopPlay();
+    if (next === cur) return;
+    if (!fromPlayback) endSelection(true);
+    cur = next;
+    p = atFrame(full, cur);
+    onion = null;
+    overlayDirty = true;
+    pushGL();
+    refreshFrames();
+    if (!fromPlayback) { syncSelect(); refreshLayers?.(); }
+  }
+  function startPlay(): void {
+    if (frameCount(full) < 2 || playing) return;
+    endSelection(true);
+    popover.close();
+    playing = true;
+    playT0 = performance.now();
+    playV0 = cur * animHold(animOf(full));
+    overlayDirty = true;
+    refreshFrames();
+  }
+  function stopPlay(): void {
+    if (!playing) return;
+    playing = false;
+    overlayDirty = true;
+    refreshFrames();
+    refreshLayers?.();
+  }
+  function addFrame(copy: boolean): void {
+    if (frameCount(full) >= MAX_ANIM_FRAMES) { say(`Frame limit reached (${MAX_ANIM_FRAMES})`); return; }
+    stopPlay();
+    const active = getLayer(full, full.activeLayerId);
+    if (active?.kind !== 'drawing' && !full.layers.some(isAnimated)) { say('Pick a drawing layer to animate'); return; }
+    commitFull(insertFrame(full, cur, copy, full.activeLayerId));
+    goFrame(cur + 1);
+    if (frameCount(full) === 2 && !copy) say('Frame 2 — the layer you draw on is now animated');
+  }
+  let lastFramesKey = '';
+  function refreshFrames(): void {
+    const n = frameCount(full);
+    playBtn.textContent = playing ? '❚❚' : '▶';
+    playBtn.title = playing ? 'Pause' : 'Play';
+    playBtn.disabled = n < 2;
+    moreFrameBtn.disabled = false;
+    addFrameBtn.disabled = n >= MAX_ANIM_FRAMES;
+    const key = `${n}`;
+    if (key !== lastFramesKey) {
+      lastFramesKey = key;
+      frameList.replaceChildren();
+      for (let i = 0; i < n; i++) {
+        const b = el('button', 'bp-frame-n', String(i + 1));
+        b.type = 'button';
+        b.addEventListener('click', () => goFrame(i));
+        frameList.appendChild(b);
+      }
+    }
+    frameList.querySelectorAll('.bp-frame-n').forEach((b, i) => b.classList.toggle('on', i === cur));
+    (frameList.children[cur] as HTMLElement | undefined)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }
+  playBtn.addEventListener('click', () => (playing ? stopPlay() : startPlay()));
+  addFrameBtn.addEventListener('click', () => addFrame(false));
+  moreFrameBtn.addEventListener('click', () => {
+    if (popover.isFor(moreFrameBtn)) { popover.close(); return; }
+    stopPlay();
+    popover.open(moreFrameBtn, framePanel(), 'above');
+  });
+  refreshFrames();
+
+  function framePanel(): HTMLElement {
+    const box = el('div', 'bp-panel');
+    const n = frameCount(full), a = animOf(full);
+    box.appendChild(el('div', 'bp-panel-title', `Frame ${cur + 1} of ${n}`));
+    const row = el('div', 'bp-frame-actions');
+    const act = (label: string, fn: () => void, disabled = false) => {
+      const b = el('button', 'bp-chip', label);
+      b.type = 'button';
+      b.disabled = disabled;
+      b.addEventListener('click', () => { fn(); popover.close(); });
+      row.appendChild(b);
+    };
+    act('Duplicate', () => addFrame(true), n >= MAX_ANIM_FRAMES);
+    act('◀ Move', () => { const to = cur - 1; commitFull(moveFrame(full, cur, to)); goFrame(to); }, cur === 0);
+    act('Move ▶', () => { const to = cur + 1; commitFull(moveFrame(full, cur, to)); goFrame(to); }, cur >= n - 1);
+    act('Delete', () => commitFull(deleteFrame(full, cur)), n <= 1);
+    box.appendChild(row);
+    box.appendChild(el('div', 'bp-row-label bp-sub', 'Onion skin'));
+    box.appendChild(chips(['off', 'on'], { off: 'Off', on: 'On' }, a.onion ? 'on' : 'off', (v) => setAnimSetting({ onion: v === 'on' })));
+    box.appendChild(el('div', 'bp-row-label bp-sub', 'Speed (drawings per second)'));
+    const labels = Object.fromEntries(ANIM_FPS.map((f) => [String(f), String(f)])) as Record<string, string>;
+    box.appendChild(chips(ANIM_FPS.map(String), labels, String(a.fps), (v) => setAnimSetting({ fps: +v as typeof a.fps })));
+    box.appendChild(el('p', 'bp-note', 'New frames animate the layer you draw on. Pick "Same on every frame" in Layers for backgrounds.'));
+    return box;
+  }
+  function setAnimSetting(patch: Parameters<typeof setAnim>[1]): void {
+    full = setAnim(full, patch);
+    p = atFrame(full, cur);
+    deps.onChange(full);
+    onion = null;
+    overlayDirty = true;
+  }
+
+  /** Faint copies of the frames before (red) and after (blue), drawn over the canvas while not playing. */
+  function onionImage(): OffscreenCanvas | null {
+    const n = frameCount(full);
+    if (n < 2 || !animOf(full).onion || playing) return null;
+    const key = `${cur}`;
+    if (onion && onion.key === key) return onion.canvas;
+    const animated = full.layers.filter((l) => l.visible && isAnimated(l));
+    let canvas: OffscreenCanvas | null = null;
+    const tmp = new OffscreenCanvas(full.width, full.height);
+    const tg = tmp.getContext('2d')!;
+    for (const [f, color, alpha] of [[cur - 1, '#ff3d6e', 0.32], [cur + 1, '#2f7bff', 0.22]] as const) {
+      if (f < 0 || f >= n) continue;
+      const items = animated.flatMap((l) => (isAnimated(l) ? l.frames[f] ?? [] : []));
+      if (!items.length) continue;
+      tg.globalCompositeOperation = 'source-over';
+      tg.clearRect(0, 0, tmp.width, tmp.height);
+      for (const it of items) drawItem(tg, it, deps.assets);
+      tg.globalCompositeOperation = 'source-in';
+      tg.fillStyle = color;
+      tg.fillRect(0, 0, tmp.width, tmp.height);
+      canvas ??= new OffscreenCanvas(full.width, full.height);
+      const cg = canvas.getContext('2d')!;
+      cg.globalAlpha = alpha;
+      cg.drawImage(tmp, 0, 0);
+    }
+    onion = { key, canvas };
+    return canvas;
   }
   const undo = () => {
     if (exporting) return;
@@ -319,9 +519,78 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     bar.style.top = y + r.top - sh.top + 'px';
   }
 
+  function setPaper(paper: Project['paper']): void {
+    full = { ...full, paper, updatedAt: Date.now() };
+    p = atFrame(full, cur);
+    deps.onChange(full);
+    pushGL();
+  }
+
+  function paperPanel(): HTMLElement {
+    const box = el('div', 'bp-panel bp-paper-panel');
+    box.appendChild(el('div', 'bp-panel-title', 'Paper'));
+    const grid = el('div', 'bp-paper-grid');
+    const pick = (type: PaperType | 'none') => {
+      const b = el('button', 'bp-paper-pick');
+      b.type = 'button';
+      b.classList.toggle('on', (full.paper?.type ?? 'none') === type);
+      const sw = el('canvas', 'bp-paper-swatch');
+      sw.width = 120; sw.height = 72;
+      const g = sw.getContext('2d')!;
+      g.fillStyle = full.background;
+      g.fillRect(0, 0, 120, 72);
+      // Paper tiles take a moment to make the first time: draw the swatches one after another so the panel opens at once.
+      swatchQueue.push(() => {
+        if (type !== 'none') {
+          g.globalCompositeOperation = 'multiply';
+          g.drawImage(paperTile(type), 40, 40, 240, 144, 0, 0, 120, 72); // a close-up so the grain shows
+          g.globalCompositeOperation = 'source-over';
+        }
+        g.strokeStyle = '#2b2840'; g.lineWidth = 2.5; g.lineCap = 'round';
+        g.beginPath(); g.moveTo(16, 50); g.bezierCurveTo(40, 14, 70, 66, 104, 26); g.stroke(); // a sample line on it
+      });
+      b.append(sw, el('span', '', PAPER_LABELS[type]));
+      b.addEventListener('click', () => {
+        setPaper(type === 'none' ? undefined : { type, strength: full.paper?.strength ?? 70, moves: full.paper?.moves ?? false });
+        popover.open(paperBtn, paperPanel(), 'below'); // redraw with the new choice
+      });
+      return b;
+    };
+    const swatchQueue: Array<() => void> = [];
+    grid.appendChild(pick('none'));
+    for (const t of PAPER_TYPES) grid.appendChild(pick(t));
+    const drawNext = () => {
+      const job = swatchQueue.shift();
+      if (!job || !box.isConnected) return; // the panel was closed
+      job();
+      if (swatchQueue.length) setTimeout(drawNext, 0);
+    };
+    setTimeout(drawNext, 0);
+    box.appendChild(grid);
+    if (full.paper) {
+      const cur = full.paper;
+      const row = el('label', 'bp-row');
+      row.appendChild(el('span', 'bp-row-label', 'Strength'));
+      const r = el('input', 'bp-range');
+      r.type = 'range'; r.min = '5'; r.max = '100'; r.value = String(cur.strength);
+      const out = el('span', 'bp-row-value', String(cur.strength));
+      r.addEventListener('input', () => { out.textContent = r.value; setPaper({ ...full.paper!, strength: +r.value }); });
+      row.append(r, out);
+      box.appendChild(row);
+      box.appendChild(el('div', 'bp-row-label bp-sub', 'Paper moves with the boil'));
+      box.appendChild(chips(['still', 'moves'], { still: 'Still', moves: 'Moves' }, cur.moves ? 'moves' : 'still', (v) => setPaper({ ...full.paper!, moves: v === 'moves' })));
+    }
+    return box;
+  }
+  paperBtn.addEventListener('click', () => {
+    if (popover.isFor(paperBtn)) popover.close();
+    else popover.open(paperBtn, paperPanel(), 'below');
+  });
+
   function setTiming(t: Timing): void {
-    p = { ...p, timing: t, updatedAt: Date.now() };
-    deps.onChange(p);
+    full = { ...full, timing: t, updatedAt: Date.now() };
+    p = atFrame(full, cur);
+    deps.onChange(full);
     pushGL();
   }
 
@@ -332,24 +601,77 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     // The eyedropper hands back to the tool you came from after one pick.
     toolBeforePick = t === 'eyedropper' ? (tool === 'eyedropper' ? toolBeforePick : tool) : null;
     tool = t;
-    rail.setActive(t);
+    rail.setActive(t, lastBrush);
     selectBtn.classList.toggle('active', t === 'select');
     stage.dataset.tool = t;
     syncSelect();
     try { safeStorage()?.setItem(TOOL_KEY, JSON.stringify({ tool: t === 'eyedropper' ? lastBrush : t, lastBrush, shape: shapeKind })); } catch { /* ignore */ }
+    refreshSize();
   }
 
-  function onRailPick(t: ToolId, btn: HTMLElement): void {
+  function onRailPick(slot: RailSlot, btn: HTMLElement): void {
+    const t: ToolId = slot === 'brush' ? lastBrush : slot;
     if (t !== tool) { popover.close(); setTool(t); return; }
     if (popover.isFor(btn)) { popover.close(); return; }
     const panel = toolPanel(t);
-    if (panel) popover.open(btn, panel, 'right');
+    if (panel) popover.open(btn, panel, railSide());
   }
 
-  const persistSettings = () => saveSettings(settings);
+  const persistSettings = () => { saveSettings(settings); refreshSize(); };
+
+  /** The size slider and chip show the brush the size applies to (the eraser, or the last brush for fills and shapes). */
+  function refreshSize(): void {
+    const key = sizeKey(), st = settings[key];
+    if (!sizing) sizeRange.value = String(sizeToSlider(st.size));
+    chipSize.textContent = String(st.size);
+    const d = Math.round(4 + 22 * Math.sqrt((st.size - 1) / (MAX_SIZE - 1)));
+    chipDot.style.width = chipDot.style.height = d + 'px';
+    chipDot.style.background = key === 'eraser' ? '#ffffff' : palette.color();
+    chipDot.classList.toggle('square', key === 'pixel');
+    chipBoil.textContent = key === 'eraser' ? 'Eraser' : st.boil.type === 'none' || st.boil.strength === 0 ? 'Still' : `${BOIL_LABELS[st.boil.type]} ${st.boil.strength}`;
+  }
+  sizeRange.addEventListener('input', () => {
+    const key = sizeKey();
+    sizing = { key, pos: +sizeRange.value };
+    settings[key].size = sliderToSize(+sizeRange.value);
+    refreshSize();
+    overlayDirty = true;
+  });
+  sizeRange.addEventListener('change', () => { sizing = null; persistSettings(); overlayDirty = true; });
+  chip.addEventListener('click', () => {
+    if (popover.isFor(chip)) { popover.close(); return; }
+    const key = sizeKey();
+    const panel = key === 'eraser' ? toolPanel('eraser') : isBrush(tool) ? toolPanel(tool) : brushesPanel(lastBrush, false);
+    if (panel) popover.open(chip, panel, railSide());
+  });
+
+  /** All six brushes in a row, then the settings of the chosen one. `select` makes a pick switch to that brush. */
+  function brushesPanel(current: BrushId, select = true): HTMLElement {
+    const box = el('div', 'bp-panel');
+    const row = el('div', 'bp-brushrow');
+    const holder = el('div');
+    const render = (b: BrushId) => {
+      for (const c of row.children) (c as HTMLElement).classList.toggle('on', (c as HTMLElement).dataset.brush === b);
+      const panel = brushPanel(b, settings[b], palette.color(), persistSettings);
+      panel.classList.add('bp-nested');
+      holder.replaceChildren(panel);
+    };
+    for (const b of BRUSHES) {
+      const btn = iconButton(b, BRUSH_LABELS[b], 'bp-brushpick');
+      btn.dataset.brush = b;
+      btn.addEventListener('click', () => {
+        if (select) setTool(b); else { lastBrush = b; setTool(tool); }
+        render(b);
+      });
+      row.appendChild(btn);
+    }
+    box.append(row, holder);
+    render(current);
+    return box;
+  }
 
   function toolPanel(t: ToolId): HTMLElement | null {
-    if (isBrush(t)) return brushPanel(t, settings[t], palette.color(), persistSettings);
+    if (isBrush(t)) return brushesPanel(t);
     if (t === 'eraser') return brushPanel('eraser', settings.eraser, palette.color(), persistSettings);
     if (t === 'shape') return shapePanel();
     if (t === 'fill' || t === 'lasso') {
@@ -419,6 +741,23 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     toastTimer = window.setTimeout(() => toast.classList.remove('show'), 1800);
   }
   backBtn.addEventListener('click', () => { endSelection(true); deps.onBack(); });
+  swapBtn.addEventListener('click', () => {
+    popover.close();
+    leftHanded = !leftHanded;
+    shell.classList.toggle('bp-lefty', leftHanded);
+    try { safeStorage()?.setItem(HAND_KEY, leftHanded ? 'left' : 'right'); } catch { /* ignore */ }
+    if (fitted) setView(fit());
+    say(leftHanded ? 'Tools on the right, colors on the left' : 'Tools on the left, colors on the right');
+  });
+  function setFocus(on: boolean): void {
+    if (on === focus) return;
+    popover.close();
+    focus = on;
+    shell.classList.toggle('bp-focus', on);
+    if (fitted) setView(fit());
+  }
+  focusBtn.addEventListener('click', () => setFocus(true));
+  unfocusBtn.addEventListener('click', () => setFocus(false));
   timingBtn.addEventListener('click', () => {
     if (popover.isFor(timingBtn)) popover.close();
     else popover.open(timingBtn, timingPanel(), 'below');
@@ -435,7 +774,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     endSelection(true);
     refreshLayers = openLayersPanel(layersBtn, {
       popover, assets: deps.assets, project: () => p, commit: commitProject,
-      activate: (id) => { if (id !== p.activeLayerId) { endSelection(true); p = { ...p, activeLayerId: id }; changed(); } },
+      activate: (id) => { if (id !== p.activeLayerId) { endSelection(true); full = { ...full, activeLayerId: id }; p = atFrame(full, cur); changed(); } },
+      setAnimated: (id, on) => commitFull(setAnimated(full, id, on, cur)),
     });
   });
   const fileInput = el('input');
@@ -469,11 +809,19 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     // Give the export the memory: the editor's run rasters, textures and composites are freed while the dialog is open
     // (the canvas keeps showing its last frame) and rebuilt when it closes.
     if (!glLost) compositor.suspend();
-    openExportDialog(p, deps.assets, () => { exporting = false; pushGL(); });
+    stopPlay();
+    openExportDialog(full, deps.assets, () => { exporting = false; pushGL(); }, cur);
   });
 
   const onKey = (e: KeyboardEvent) => {
-    if (exporting || !(e.ctrlKey || e.metaKey) || (e.target as HTMLElement)?.tagName === 'INPUT') return;
+    if (exporting || (e.target as HTMLElement)?.tagName === 'INPUT') return;
+    if (!(e.ctrlKey || e.metaKey)) {
+      // , and . step through frames; space plays.
+      if (e.key === ',' || e.key === 'ArrowLeft') goFrame(cur - 1);
+      else if (e.key === '.' || e.key === 'ArrowRight') goFrame(cur + 1);
+      else if (e.key === ' ' && frameCount(full) > 1) { e.preventDefault(); if (playing) stopPlay(); else startPlay(); }
+      return;
+    }
     const k = e.key.toLowerCase();
     if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
     else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); }
@@ -488,6 +836,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
 
   function onStrokeStart({ x, y, route }: { x: number; y: number; route: 'draw' | 'erase' }): void {
     live = null;
+    stopPlay(); // touching the canvas with the pen stops playback on the frame shown
     if (exporting) return; // no live stroke: move/end are no-ops
     // A press that dismissed a popover: a tap only dismisses, a real drag still draws (see onStrokeEnd).
     dismissPress = performance.now() - popover.dismissedAt < 100;
@@ -723,6 +1072,13 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const ctx = octx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, overlay.width, overlay.height);
+    const skin = onionImage();
+    if (skin) {
+      ctx.save();
+      ctx.setTransform(...viewMatrix(view));
+      ctx.drawImage(skin, 0, 0);
+      ctx.restore();
+    }
     if (live && (live.kind === 'stroke' || live.kind === 'erase' || live.kind === 'shape')) {
       const t = viewMatrix(view);
       if (live.kind === 'shape') drawItem(ctx, { ...live.item, transform: t }, deps.assets); // a few dozen points at most
@@ -853,14 +1209,19 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
         const ev = gesture.up(id, t);
         if (ev === 'undo') undo();
         else if (ev === 'redo') redo();
+        else if (ev === 'focus') setFocus(!focus);
       }
     },
   });
+
+  // Palms resting on the tools or colors press nothing (the canvas has its own palm rejection).
+  const unguard = [top, rail.root, palette.root, bar, frameBar].map((e) => guardTouches(e, () => performance.now() < tracker.penActiveUntil()));
 
   const gesture = new GestureTracker();
   gesture.onTransform = ({ dx, dy, scale, cx, cy }) => {
     const r = stage.getBoundingClientRect();
     const moved: View = { ...view, tx: view.tx + dx * dpr, ty: view.ty + dy * dpr };
+    fitted = false;
     setView(zoomAround(moved, scale, (cx - r.left) * dpr, (cy - r.top) * dpr));
   };
   // Three fingers sliding up grow the brush, down shrink it (the size slider's curve, so small sizes stay fine-grained).
@@ -869,6 +1230,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (!sizing) { const key = sizeKey(); sizing = { key, pos: sizeToSlider(settings[key].size) }; }
     sizing.pos = Math.max(0, Math.min(SLIDER_STEPS, sizing.pos - (dy / SIZE_SLIDE_PX) * SLIDER_STEPS));
     settings[sizing.key].size = sliderToSize(sizing.pos);
+    refreshSize();
     overlayDirty = true;
   };
   gesture.onSizeEnd = () => {
@@ -883,6 +1245,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     e.preventDefault();
     const r = stage.getBoundingClientRect();
     const k = e.deltaMode === 1 ? 0.05 : 0.0015;
+    fitted = false;
     setView(zoomAround(view, Math.exp(-e.deltaY * k * (e.ctrlKey ? 4 : 1)), (e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr));
   };
   stage.addEventListener('wheel', onWheel, { passive: false });
@@ -895,6 +1258,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   });
   stage.addEventListener('pointermove', (e) => {
     if (!panFrom) return;
+    fitted = false;
     setView({ ...view, tx: view.tx + (e.clientX - panFrom[0]) * dpr, ty: view.ty + (e.clientY - panFrom[1]) * dpr });
     panFrom = [e.clientX, e.clientY];
   });
@@ -921,9 +1285,20 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   /** Fit the artboard into the space between the rail, the palette and the top bar. */
   function fit(): View {
     const s = stage.getBoundingClientRect();
-    const rr = rail.root.getBoundingClientRect(), pr = palette.root.getBoundingClientRect(), tr = top.getBoundingClientRect();
-    const l = Math.max(0, rr.right - s.left), r = Math.min(s.width, pr.left - s.left), t = Math.max(0, tr.bottom - s.top);
-    const w = Math.max(100, r - l), h = Math.max(100, s.height - t);
+    let l = 0, r = s.width, t = 0, bottom = 0;
+    if (!focus) {
+      // The rail and the palette each sit on one side (which one depends on handedness).
+      for (const panel of [rail.root, palette.root]) {
+        const b = panel.getBoundingClientRect();
+        if (b.width === 0) continue;
+        if ((b.left + b.right) / 2 - s.left < s.width / 2) l = Math.max(l, b.right - s.left);
+        else r = Math.min(r, b.left - s.left);
+      }
+      t = Math.max(0, top.getBoundingClientRect().bottom - s.top);
+      const fb = frameBar.getBoundingClientRect();
+      if (fb.height > 0) bottom = Math.max(0, s.bottom - fb.top);
+    }
+    const w = Math.max(100, r - l), h = Math.max(100, s.height - t - bottom);
     const v = fitView(p.width, p.height, w * dpr, h * dpr, 24 * dpr);
     return { ...v, tx: v.tx + l * dpr, ty: v.ty + t * dpr };
   }
@@ -936,6 +1311,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       glCanvas.height = overlay.height = h;
     }
     popover.close();
+    fitted = true;
     setView(fit());
   };
   resize(); // fit now so input before the first observer callback already maps through a real view
@@ -945,6 +1321,11 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   const tick = (now: number) => {
     if (closed) return;
     raf = requestAnimationFrame(tick); // first, so a throw below can't stop the loop for good
+    if (playing) {
+      const v = playV0 + Math.floor(((now - playT0) * 24) / 1000);
+      const f = animFrameAt(v, animOf(full));
+      if (f !== cur) goFrame(f, true);
+    }
     const bf = boilFrameAt(Math.floor((now * 24) / 1000), p.timing);
     if (glLost || exporting) {
       // nothing to draw with (lost), or nothing to draw (suspended for the export): the canvas keeps its last frame
@@ -965,6 +1346,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       cancelAnimationFrame(raf);
       clearTimeout(toastTimer);
       cancelHold();
+      for (const u of unguard) u();
       tracker.dispose();
       ro.disconnect();
       stage.removeEventListener('wheel', onWheel);

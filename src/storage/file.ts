@@ -1,7 +1,9 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import { newId } from '../model/project';
+import { sanitizeAnim } from '../model/anim';
 import { DEFAULT_TIMING } from '../model/timing';
-import type { Project } from '../model/types';
+import type { PaperType, Project } from '../model/types';
+import { PAPER_TYPES } from '../render/paper';
 
 const NOT_BOIL = 'Not a Boilpaint file';
 
@@ -27,13 +29,13 @@ const isSize = (v: unknown) => Number.isInteger(v) && (v as number) >= 16 && (v 
 
 function validLayer(l: unknown): boolean {
   if (!isObj(l) || typeof l.id !== 'string') return false;
-  if (l.kind === 'drawing') return Array.isArray(l.items);
+  if (l.kind === 'drawing') return Array.isArray(l.items) && (l.frames === undefined || (Array.isArray(l.frames) && l.frames.every(Array.isArray)));
   if (l.kind === 'image') return typeof l.asset === 'string' && isNum(l.w) && isNum(l.h);
   return false;
 }
 
 /** Checks the shape of an untrusted project and fills safe defaults for timing / activeLayerId. */
-function sanitizeProject(x: unknown): Project | null {
+export function sanitizeProject(x: unknown): Project | null {
   if (!isObj(x) || !isSize(x.width) || !isSize(x.height) || typeof x.name !== 'string' || typeof x.background !== 'string') return null;
   if (!Array.isArray(x.layers) || x.layers.length < 1 || x.layers.length > 20 || !x.layers.every(validLayer)) return null;
   const layers = x.layers as Project['layers'];
@@ -42,10 +44,14 @@ function sanitizeProject(x: unknown): Project | null {
   const frames = isNum(t.frames) && Number.isInteger(t.frames) && t.frames >= 2 && t.frames <= 8 ? t.frames : DEFAULT_TIMING.frames;
   const activeLayerId = layers.some((l) => l.id === x.activeLayerId) ? (x.activeLayerId as string) : layers[0].id;
   const now = Date.now();
-  return {
-    ...(x as unknown as Project), timing: { hold, frames }, activeLayerId,
+  const pp = isObj(x.paper) ? x.paper : null;
+  const paper = pp && PAPER_TYPES.includes(pp.type as PaperType)
+    ? { type: pp.type as PaperType, strength: isNum(pp.strength) ? Math.max(0, Math.min(100, Math.round(pp.strength))) : 60, moves: pp.moves === true }
+    : undefined;
+  return sanitizeAnim({
+    ...(x as unknown as Project), timing: { hold, frames }, activeLayerId, paper,
     createdAt: isNum(x.createdAt) ? x.createdAt : now, updatedAt: isNum(x.updatedAt) ? x.updatedAt : now,
-  };
+  });
 }
 
 export async function openBoilFile(blob: Blob): Promise<{ project: Project; assets: Map<string, Blob> }> {
