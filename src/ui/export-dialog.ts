@@ -1,3 +1,4 @@
+import { exportGif, gifSize } from '../export/gif';
 import { ContextLostError, canExportMp4, exportMp4, exportPng, planExport } from '../export/mp4';
 import { loopVideoFrames } from '../model/timing';
 import type { Project } from '../model/types';
@@ -16,7 +17,7 @@ let lastSeconds = 6; // remembered for the rest of the session
 const safeName = (name: string) => name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'drawing';
 
 /**
- * The export sheet: a length in seconds, MP4 (with progress and Cancel) and PNG.
+ * The export sheet: a length in seconds, MP4 and GIF (with progress and Cancel) and PNG.
  * A finished file waits behind "Share" / "Save to device" buttons: the share sheet needs a fresh tap (transient
  * activation), which a long export has long used up.
  * Modal, so the editor can't be drawn on while it is open; it can't be dismissed mid-export except by Cancel.
@@ -94,13 +95,16 @@ export function openExportDialog(p: Project, assets: AssetCache, onClose?: () =>
   const cancelBtn = button('Cancel', 'danger', () => busy?.abort());
   cancelBtn.hidden = true;
   const pngBtn = button('PNG', '', () => void doPng());
+  const gifBtn = button('GIF', '', () => void doGif());
   const mp4Btn = button('MP4', 'primary', () => void doMp4());
   mp4Btn.disabled = true; // until the encoder check answers
-  actions.append(closeBtn, cancelBtn, pngBtn, mp4Btn);
+  actions.append(closeBtn, cancelBtn, pngBtn, gifBtn, mp4Btn);
+  const [gw, gh] = gifSize(p.width, p.height);
+  box.insertBefore(el('p', 'bp-note', `GIF: one loop that repeats forever, ${gw} × ${gh}. The length above is for MP4.`), prog);
   box.appendChild(actions);
 
   const setBusy = (on: boolean) => {
-    lenIn.disabled = pngBtn.disabled = closeBtn.disabled = on;
+    lenIn.disabled = pngBtn.disabled = gifBtn.disabled = closeBtn.disabled = on;
     mp4Btn.disabled = on || !mp4Ok;
   };
 
@@ -135,6 +139,17 @@ export function openExportDialog(p: Project, assets: AssetCache, onClose?: () =>
     if (busy || pngBusy) return;
     const s = seconds();
     lastSeconds = s;
+    await runLong((onP, signal) => exportMp4(p, assets, s, onP, signal), '.mp4', 'Your video', "The video didn't finish. Try a shorter length.");
+  }
+
+  async function doGif(): Promise<void> {
+    if (busy || pngBusy) return;
+    await runLong((onP, signal) => exportGif(p, assets, onP, signal), '.gif', 'Your GIF', "The GIF didn't finish. Try again.");
+  }
+
+  /** An export with a progress bar and Cancel. */
+  async function runLong(run: (onProgress: (f: number) => void, signal: AbortSignal) => Promise<Blob>, ext: string, what: string, failMsg: string): Promise<void> {
+    if (busy || pngBusy) return;
     err.hidden = true;
     clearReady();
     const ac = (busy = new AbortController());
@@ -143,18 +158,18 @@ export function openExportDialog(p: Project, assets: AssetCache, onClose?: () =>
     progBar.value = 0; progText.textContent = '0%';
     let blob: Blob | null = null;
     try {
-      blob = await exportMp4(p, assets, s, (f) => { progBar.value = f; progText.textContent = Math.floor(f * 100) + '%'; }, ac.signal);
+      blob = await run((f) => { progBar.value = f; progText.textContent = Math.floor(f * 100) + '%'; }, ac.signal);
     } catch (e) {
       if ((e as DOMException)?.name !== 'AbortError') {
-        console.error('mp4 export failed', e);
-        showError(failText(e, "The video didn't finish. Try a shorter length."));
+        console.error(ext + ' export failed', e);
+        showError(failText(e, failMsg));
       }
     } finally {
       busy = null;
       setBusy(false);
       prog.hidden = true; cancelBtn.hidden = true;
     }
-    if (blob) showReady(blob, safeName(p.name) + '.mp4', 'Your video');
+    if (blob) showReady(blob, safeName(p.name) + ext, what);
   }
 
   async function doPng(): Promise<void> {

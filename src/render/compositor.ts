@@ -9,15 +9,13 @@ import {
   uploadBitmap, uploadRegion, uploadSub, type GL, type Program, type Target,
 } from './gl';
 import { RunRaster, runCacheKey, type Box } from './raster';
-import { BOIL, BOIL_TYPES, FULLSCREEN_VS, LAYER_FS, QUAD_FS, QUAD_VS, boilFragment } from './shaders';
+import { BOIL, BOIL_TYPES, FULLSCREEN_VS, LAYER_FS, MAX_STRENGTH, QUAD_FS, QUAD_VS, boilFragment, effectPad } from './shaders';
 import type { View } from './view';
 
 const BOIL_UNIFORMS = ['uTex', 'uInv', 'uSrcSize', 'uPost', 'uSeed', 'uStrength', 'uPhase', 'uOpacity'];
 
 /** Flipbook budget: all boil frames' composites are cached while they fit in this many bytes. */
 export const FLIPBOOK_BUDGET_BYTES = 256 * 1024 * 1024;
-/** Extra pixels around a run's drawn bounds that its effect can reach (displacement + glow radius + sparkle arm). */
-export const EFFECT_PAD = 20;
 /** Run textures kept for reuse after their run is pruned (each is canvas-sized). */
 const SPARE_TEXTURES = 1;
 
@@ -33,7 +31,7 @@ function clampBox(x0: number, y0: number, x1: number, y1: number, w: number, h: 
   return b[2] > b[0] && b[3] > b[1] ? b : null;
 }
 
-/** Bounds a run's pass can touch: union of its draw items' bounds (scaled brush width included) plus EFFECT_PAD. */
+/** Bounds a run's pass can touch: union of its draw items' bounds (scaled brush width included) plus how far its effect reaches. */
 export function runBounds(run: Run, w: number, h: number): Box | null {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const it of run.ops) {
@@ -48,18 +46,21 @@ export function runBounds(run: Run, w: number, h: number): Box | null {
     x1 = Math.max(x1, b.x + b.w + extra); y1 = Math.max(y1, b.y + b.h + extra);
   }
   if (x0 === Infinity) return null;
-  return clampBox(x0 - EFFECT_PAD, y0 - EFFECT_PAD, x1 + EFFECT_PAD, y1 + EFFECT_PAD, w, h);
+  const pad = effectPad(run.boil);
+  return clampBox(x0 - pad, y0 - pad, x1 + pad, y1 + pad, w, h);
 }
 
 function imageBounds(l: ImageLayer, w: number, h: number): Box | null {
   const pts = [apply(l.transform, 0, 0), apply(l.transform, l.w, 0), apply(l.transform, 0, l.h), apply(l.transform, l.w, l.h)];
   const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-  return clampBox(Math.min(...xs) - EFFECT_PAD, Math.min(...ys) - EFFECT_PAD, Math.max(...xs) + EFFECT_PAD, Math.max(...ys) + EFFECT_PAD, w, h);
+  const pad = effectPad(l.boil);
+  return clampBox(Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad, w, h);
 }
 
 /** A run or image is still (no effect pass needed) when its type is 'none' or its strength is 0. */
 function effectiveType(b: BoilSetting): BoilType {
-  return b.type === 'none' || !(b.strength > 0) ? 'none' : b.type;
+  // An unknown type (a file from a newer version) draws still rather than failing.
+  return b.type === 'none' || !(b.strength > 0) || !BOIL_TYPES.includes(b.type) ? 'none' : b.type;
 }
 
 /** A live run's GPU copy, keyed by its raster canvas; `key` is the run cache key it was last uploaded at. */
@@ -364,8 +365,8 @@ export class Compositor {
       let bounds: Box | null;
       if (prev) bounds = prev.bounds;
       else if (extended && prevRuns.has(e.baseKey!)) {
-        const d = e.dirty;
-        bounds = unionBox(prevRuns.get(e.baseKey!)!.bounds, d ? clampBox(d[0] - EFFECT_PAD, d[1] - EFFECT_PAD, d[2] + EFFECT_PAD, d[3] + EFFECT_PAD, p.width, p.height) : null);
+        const d = e.dirty, pad = effectPad(run.boil);
+        bounds = unionBox(prevRuns.get(e.baseKey!)!.bounds, d ? clampBox(d[0] - pad, d[1] - pad, d[2] + pad, d[3] + pad, p.width, p.height) : null);
       } else bounds = runBounds(run, p.width, p.height);
       if (rt.key !== key) {
         const d = e.dirty;
@@ -557,7 +558,7 @@ export class Compositor {
     gl.uniform2f(u.uSrcSize, srcW, srcH);
     gl.uniform1f(u.uPost, posterize > 1 ? posterize : 0);
     gl.uniform1f(u.uSeed, fi * BOIL.seedStep + hash);
-    gl.uniform1f(u.uStrength, Math.max(0, Math.min(100, boil.strength)) / 100);
+    gl.uniform1f(u.uStrength, Math.max(0, Math.min(MAX_STRENGTH, boil.strength)) / 100);
     gl.uniform1f(u.uPhase, fi / frames);
     gl.uniform1f(u.uOpacity, opacity);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

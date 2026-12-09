@@ -1,8 +1,8 @@
 import { addDrawingLayer, duplicateLayer, getLayer, mergeDown, mergeDownBlocker, moveLayer, removeLayer, updateLayer } from '../model/project';
-import type { BoilType, Layer, Project } from '../model/types';
+import type { Layer, Project } from '../model/types';
 import { drawItem, type AssetCache } from '../render/brushes';
 import type { Popover } from './popover';
-import { BOIL_TYPES, chips, el } from './tools';
+import { BOIL_LABELS, BOIL_TYPES, MAX_STRENGTH, chips, el } from './tools';
 
 export const MAX_LAYERS = 20;
 
@@ -16,7 +16,6 @@ export interface LayersCtx {
   activate(id: string): void;
 }
 
-const BOIL_LABELS: Record<BoilType, string> = { boil: 'Boil', shimmer: 'Shimmer', sparkle: 'Sparkle', glow: 'Glow', none: 'None' };
 const THUMB = 44;
 
 // Thumbnails are cached per content (items array / bitmap), so opacity or name edits never redraw them.
@@ -210,7 +209,7 @@ export function openLayersPanel(anchor: HTMLElement, ctx: LayersCtx): () => void
     extra.appendChild(chips(BOIL_TYPES, BOIL_LABELS, l.boil.type, (t) => {
       edit((q) => updateLayer(q, l.id, { boil: { ...l.boil, type: t } }));
     }));
-    const inten = rangeRow('Intensity', 0, 100, l.boil.strength, String, (v) => edit((q) => updateLayer(q, l.id, { boil: { ...l.boil, strength: v } })));
+    const inten = rangeRow('Intensity', 0, MAX_STRENGTH, l.boil.strength, String, (v) => edit((q) => updateLayer(q, l.id, { boil: { ...l.boil, strength: v } })));
     inten.classList.toggle('off', l.boil.type === 'none');
     extra.appendChild(inten);
     // Slider 1 means Off; 2..32 is the number of tone levels.

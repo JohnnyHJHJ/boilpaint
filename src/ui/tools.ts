@@ -1,17 +1,18 @@
 import type { BoilSetting, BoilType, BrushId } from '../model/types';
+import { BOIL_LABELS, BOIL_TYPES, MAX_STRENGTH } from '../render/shaders';
 import type { StrokeItem } from '../model/types';
 import { drawItem, type AssetCache } from '../render/brushes';
 import { ICONS } from './icons';
 
-export type ToolId = BrushId | 'eraser' | 'fill' | 'eyedropper' | 'shape' | 'select';
+export type ToolId = BrushId | 'eraser' | 'fill' | 'lasso' | 'eyedropper' | 'shape' | 'select';
 export type ShapeKind = 'line' | 'rect' | 'ellipse';
 export interface BrushSettings { size: number; opacity: number; boil: BoilSetting }
 export type SettingsKey = BrushId | 'eraser';
 export type AllSettings = Record<SettingsKey, BrushSettings>;
 
 export const BRUSHES: BrushId[] = ['pencil', 'pen', 'marker', 'crayon', 'spray', 'pixel'];
-export const RAIL_TOOLS: ToolId[] = [...BRUSHES, 'eraser', 'fill', 'eyedropper', 'shape'];
-export const BOIL_TYPES: BoilType[] = ['boil', 'shimmer', 'sparkle', 'glow', 'none'];
+export const RAIL_TOOLS: ToolId[] = [...BRUSHES, 'eraser', 'fill', 'lasso', 'eyedropper', 'shape'];
+export { BOIL_LABELS, BOIL_TYPES, MAX_STRENGTH };
 export const SETTINGS_KEY = 'boilpaint.brushes.v1';
 export const MIN_SIZE = 1;
 export const MAX_SIZE = 200;
@@ -19,9 +20,8 @@ const SLIDER_STEPS = 1000;
 
 const LABELS: Record<ToolId, string> = {
   pencil: 'Pencil', pen: 'Pen', marker: 'Marker', crayon: 'Crayon', spray: 'Spray', pixel: 'Pixel',
-  eraser: 'Eraser', fill: 'Fill', eyedropper: 'Eyedropper', shape: 'Shapes', select: 'Select',
+  eraser: 'Eraser', fill: 'Fill', lasso: 'Lasso fill', eyedropper: 'Eyedropper', shape: 'Shapes', select: 'Select',
 };
-const BOIL_LABELS: Record<BoilType, string> = { boil: 'Boil', shimmer: 'Shimmer', sparkle: 'Sparkle', glow: 'Glow', none: 'None' };
 
 export const DEFAULT_SETTINGS: AllSettings = {
   pencil: { size: 4, opacity: 1, boil: { type: 'boil', strength: 50 } },
@@ -51,7 +51,7 @@ export function sizeToSlider(size: number): number {
 function validBoil(b: unknown, fallback: BoilSetting): BoilSetting {
   const o = b as Partial<BoilSetting> | undefined;
   if (!o || !BOIL_TYPES.includes(o.type as BoilType) || typeof o.strength !== 'number') return { ...fallback };
-  return { type: o.type as BoilType, strength: clamp(Math.round(o.strength), 0, 100) };
+  return { type: o.type as BoilType, strength: clamp(Math.round(o.strength), 0, MAX_STRENGTH) };
 }
 
 /** Load per-brush settings, falling back to defaults for anything missing or malformed. */
@@ -194,7 +194,7 @@ export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: s
     strength.row.classList.toggle('off', t === 'none');
     changed();
   }));
-  const strength = slider('Strength', 0, 100, s.boil.strength, (v) => { s.boil = { ...s.boil, strength: v }; strength.out.textContent = String(v); changed(); });
+  const strength = slider('Strength', 0, MAX_STRENGTH, s.boil.strength, (v) => { s.boil = { ...s.boil, strength: v }; strength.out.textContent = String(v); changed(); });
   strength.out.textContent = String(s.boil.strength);
   strength.row.classList.toggle('off', s.boil.type === 'none');
   root.appendChild(strength.row);

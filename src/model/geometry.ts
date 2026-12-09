@@ -113,3 +113,16 @@ export function distToSegment(px: number, py: number, ax: number, ay: number, bx
   const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
+
+/** Whole-pixel box around a flat point list, grown by `pad` and clipped to the canvas; null when nothing is on it. */
+export function pointsBox(pts: number[], w: number, h: number, pad = 1): { x: number; y: number; w: number; h: number } | null {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i + 1 < pts.length; i += 2) {
+    x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]);
+    y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]);
+  }
+  if (x0 === Infinity) return null;
+  const bx0 = Math.max(0, Math.floor(x0 - pad)), by0 = Math.max(0, Math.floor(y0 - pad));
+  const bx1 = Math.min(w, Math.ceil(x1 + pad)), by1 = Math.min(h, Math.ceil(y1 + pad));
+  return bx1 > bx0 && by1 > by0 ? { x: bx0, y: by0, w: bx1 - bx0, h: by1 - by0 } : null;
+}

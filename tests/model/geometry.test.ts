@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { apply, aroundPoint, invert, itemBounds, mul, pointInPolygon, segmentsIntersect } from '../../src/model/geometry';
+import { apply, aroundPoint, invert, itemBounds, mul, pointInPolygon, pointsBox, segmentsIntersect } from '../../src/model/geometry';
 import { IDENTITY, type FillItem, type Mat2D, type ShapeItem, type StrokeItem } from '../../src/model/types';
 
 const boil = { type: 'none' as const, strength: 0 };
@@ -48,5 +48,16 @@ describe('geometry', () => {
     expect(segmentsIntersect(0, 0, 10, 10, 0, 10, 10, 0)).toBe(true);
     expect(segmentsIntersect(0, 0, 1, 1, 5, 5, 6, 6)).toBe(false);
     expect(segmentsIntersect(0, 0, 10, 0, 0, 1, 10, 1)).toBe(false);
+  });
+});
+
+describe('pointsBox', () => {
+  test('pads, rounds out, and clips to the canvas', () => {
+    expect(pointsBox([10.5, 20.2, 30, 5], 100, 100)).toEqual({ x: 9, y: 4, w: 22, h: 18 });
+    expect(pointsBox([-50, -50, 5, 5], 100, 100, 0)).toEqual({ x: 0, y: 0, w: 5, h: 5 });
+  });
+  test('off-canvas or empty gives null', () => {
+    expect(pointsBox([-50, -50, -10, -10], 100, 100)).toBeNull();
+    expect(pointsBox([], 100, 100)).toBeNull();
   });
 });

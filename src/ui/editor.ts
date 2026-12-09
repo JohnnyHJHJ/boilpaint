@@ -2,7 +2,7 @@ import { GestureTracker } from '../input/gestures';
 import { PenTracker } from '../input/pointer';
 import { floodFill, growFill } from '../model/flood';
 import { History } from '../model/history';
-import { mul } from '../model/geometry';
+import { mul, pointsBox } from '../model/geometry';
 import { addImageLayer, appendItem, getLayer, newId, removeItems, updateLayer } from '../model/project';
 import { lassoSelect, transformItems } from '../model/select';
 import { boilFrameAt } from '../model/timing';
@@ -22,7 +22,7 @@ import { Popover } from './popover';
 import { SelectionOverlay } from './selection';
 import {
   BRUSHES, BRUSH_LABELS, SHAPE_LABELS, brushPanel, buildRail, chips, el, iconButton, isBrush, loadSettings, safeStorage,
-  saveSettings, type ShapeKind, type ToolId,
+  saveSettings, sizeToSlider, sliderToSize, type SettingsKey, type ShapeKind, type ToolId,
 } from './tools';
 
 export type { ToolId } from './tools';
@@ -44,12 +44,18 @@ const HOLDS: Timing['hold'][] = [1, 2, 3, 4];
 const MIN_FRAMES = 2, MAX_FRAMES = 8;
 const DUP_OFFSET = 20; // canvas px a duplicate is nudged by
 const TAP_SLOP_PX = 6; // CSS px: a popover-dismissing press that moves less than this leaves no ink
+const HOLD_MS = 450; // pen held still this long at the start of a stroke picks a color instead
+const HOLD_SLOP_PX = 8; // CSS px the pen may wander and still count as held
+const SIZE_SLIDE_PX = 400; // CSS px of three-finger slide that covers the whole size range
+const SLIDER_STEPS = 1000; // matches tools.ts sliderToSize
 
 type Live =
   | { kind: 'stroke'; item: StrokeItem; predicted: number[]; preview: LiveStroke }
   | { kind: 'erase'; item: EraseItem; predicted: number[]; preview: LiveStroke }
   | { kind: 'shape'; item: ShapeItem }
   | { kind: 'pick' }
+  | { kind: 'lassofill'; points: number[] }
+  | { kind: 'filltap'; x: number; y: number }
   | { kind: 'lasso' }
   | { kind: 'seldrag' };
 
@@ -78,6 +84,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let dirty = true, overlayDirty = true, lastBf = -1, raf = 0, closed = false, filling = false, dismissPress = false;
   let exporting = false; // the export dialog is open: the project must not change under it
   let glLost = false; // the GL context is gone (Android drops it in the background) until 'webglcontextrestored'
+  let hoverAt: [number, number] | null = null; // where the pen or mouse hovers (canvas px), for the size ring
+  let pickPos: [number, number] | null = null; // last eyedropper sample (canvas px), for the loupe
+  let hold: { timer: number; x: number; y: number } | null = null; // pending long-press pick
+  let sizing: { key: SettingsKey; pos: number } | null = null; // three-finger size slide in progress
 
   // ---------- DOM ----------
   const shell = el('div', 'bp-editor');
@@ -342,9 +352,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (isBrush(t)) return brushPanel(t, settings[t], palette.color(), persistSettings);
     if (t === 'eraser') return brushPanel('eraser', settings.eraser, palette.color(), persistSettings);
     if (t === 'shape') return shapePanel();
-    if (t === 'fill') {
+    if (t === 'fill' || t === 'lasso') {
       const box = el('div', 'bp-panel');
-      box.append(el('div', 'bp-panel-title', 'Fill'), el('p', 'bp-note', `Fills solid, with the ${BRUSH_LABELS[lastBrush]}'s boil.`));
+      const what = t === 'fill' ? 'Fills the area you tap' : 'Draw a loop: the inside fills';
+      box.append(el('div', 'bp-panel-title', t === 'fill' ? 'Fill' : 'Lasso fill'), el('p', 'bp-note', `${what}, solid, with the ${BRUSH_LABELS[lastBrush]}'s boil.`));
       return box;
     }
     return null;
@@ -482,7 +493,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     dismissPress = performance.now() - popover.dismissedAt < 100;
     popover.close();
     if (tool === 'select') { startSelectPress(x, y); overlayDirty = true; return; }
-    const drawing = route === 'erase' || isBrush(tool) || tool === 'shape' || tool === 'fill';
+    const drawing = route === 'erase' || isBrush(tool) || tool === 'shape' || tool === 'fill' || tool === 'lasso';
     if (drawing && !activeDrawingLayer()) { say('Pick a drawing layer to draw'); return; }
     if (route === 'erase') {
       const item: EraseItem = { id: newId(), kind: 'erase', size: settings.eraser.size, points: [r2(x), r2(y)], transform: IDENTITY };
@@ -509,12 +520,35 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
         },
       };
     } else if (tool === 'fill') {
-      if (!dismissPress) void fillAt(x, y);
+      if (!dismissPress) live = { kind: 'filltap', x, y }; // fills on lift, so a long press can pick a color instead
+    } else if (tool === 'lasso') {
+      live = { kind: 'lassofill', points: [r2(x), r2(y)] };
     } else if (tool === 'eyedropper' && !dismissPress) {
       live = { kind: 'pick' };
       pickAt(x, y);
     }
+    if (route === 'draw' && live && live.kind !== 'pick') armHold(x, y);
     overlayDirty = true;
+  }
+
+  /** Holding the pen still at the start of a stroke turns it into an eyedropper pick (the stroke is dropped). */
+  function armHold(x: number, y: number): void {
+    cancelHold();
+    const owner = live;
+    hold = {
+      x, y,
+      timer: window.setTimeout(() => {
+        hold = null;
+        if (closed || !owner || live !== owner) return;
+        live = { kind: 'pick' };
+        pickAt(x, y);
+        overlayDirty = true;
+        try { navigator.vibrate?.(12); } catch { /* no vibration */ }
+      }, HOLD_MS),
+    };
+  }
+  function cancelHold(): void {
+    if (hold) { clearTimeout(hold.timer); hold = null; }
   }
 
   function startSelectPress(x: number, y: number): void {
@@ -541,6 +575,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   function onStrokeMove(points: number[], predicted: number[]): void {
     if (!live) return;
     const n = points.length;
+    if (hold && n >= 2 && Math.hypot(points[n - 2] - hold.x, points[n - 1] - hold.y) * view.scale > HOLD_SLOP_PX * dpr) cancelHold();
     if (live.kind === 'stroke' || live.kind === 'erase') {
       for (let i = 0; i < n; i++) live.item.points.push(r2(points[i]));
       live.predicted = predicted;
@@ -552,6 +587,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       sel.dragTo(points[n - 2], points[n - 1]);
     } else if (live.kind === 'lasso') {
       sel.lassoTo(points);
+    } else if (live.kind === 'lassofill') {
+      for (let i = 0; i < n; i++) live.points.push(r2(points[i]));
     }
     overlayDirty = true;
   }
@@ -561,7 +598,13 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const l = live;
     live = null;
     overlayDirty = true;
+    cancelHold();
     if (!l || closed) return;
+    if (l.kind === 'filltap') { void fillAt(l.x, l.y); return; }
+    if (l.kind === 'lassofill') {
+      if (l.points.length >= 6 && !isTapPoints(l.points)) void lassoFill(l.points);
+      return;
+    }
     if (l.kind === 'seldrag') { sel.endDrag(); if (sel.isImage && sel.pending) { sel.commit(); syncSelect(); } return; }
     if (l.kind === 'lasso') { finishLasso(); return; }
     const layer = activeDrawingLayer();
@@ -583,7 +626,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
 
   /** True when an item's points all sit within a few screen pixels of each other. */
   function isTap(it: Item): boolean {
-    const pts = it.kind === 'shape' ? [...it.a, ...it.b] : it.kind === 'fill' ? [] : it.points;
+    return isTapPoints(it.kind === 'shape' ? [...it.a, ...it.b] : it.kind === 'fill' ? [] : it.points);
+  }
+  function isTapPoints(pts: number[]): boolean {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = 0; i < pts.length; i += 2) {
       x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]);
@@ -593,6 +638,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
 
   function pickAt(x: number, y: number): void {
     if (x < 0 || y < 0 || x >= p.width || y >= p.height || glLost) return;
+    pickPos = [x, y];
     const [r, g, b, a] = compositor.readPixel(x, y);
     palette.setColor(a === 0 ? p.background : rgbToHex(r, g, b));
   }
@@ -618,25 +664,59 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       for (let i = 0; i < res.mask.length; i++) img.data[i * 4 + 3] = res.mask[i];
       const mc = new OffscreenCanvas(res.w, res.h);
       mc.getContext('2d')!.putImageData(img, 0, 0);
-      const blob = await mc.convertToBlob({ type: 'image/png' });
-      const bmp = await decodeBitmap(blob);
-      if (closed) return;
-      const maskId = newId();
-      deps.assets.put(maskId, bmp);
-      deps.assets.putBlob?.(maskId, blob);
-      const item: FillItem = {
-        id: newId(), kind: 'fill', color, opacity, mask: maskId, x: res.x, y: res.y, w: res.w, h: res.h,
-        boil: { ...boil }, transform: IDENTITY,
-      };
-      if (!getLayer(p, layer.id)) return; // layer vanished while decoding
-      commitProject(appendItem(p, layer.id, item));
-      palette.noteUsed(color);
+      await addFillMask(layer.id, mc, res, color, opacity, boil);
     } catch (err) {
       console.error('fill failed', err);
       say('That fill did not work');
     } finally {
       filling = false;
     }
+  }
+
+  /** Fills the inside of a freehand loop (closed back to its start; crossings still fill). */
+  async function lassoFill(pts: number[]): Promise<void> {
+    const layer = activeDrawingLayer();
+    if (!layer || filling) return;
+    const box = pointsBox(pts, p.width, p.height, 1);
+    if (!box) return;
+    filling = true;
+    const color = palette.color();
+    const { boil } = settings[lastBrush];
+    try {
+      const mc = new OffscreenCanvas(box.w, box.h);
+      const g = mc.getContext('2d')!;
+      g.translate(-box.x, -box.y);
+      g.beginPath();
+      g.moveTo(pts[0], pts[1]);
+      for (let i = 2; i + 1 < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]);
+      g.closePath();
+      g.fillStyle = '#000';
+      g.fill('nonzero');
+      await addFillMask(layer.id, mc, box, color, 1, boil);
+    } catch (err) {
+      console.error('lasso fill failed', err);
+      say('That fill did not work');
+    } finally {
+      filling = false;
+    }
+  }
+
+  /** Stores an alpha mask as a fill item on the layer (one undo step). */
+  async function addFillMask(layerId: string, mc: OffscreenCanvas, box: { x: number; y: number; w: number; h: number },
+    color: string, opacity: number, boil: FillItem['boil']): Promise<void> {
+    const blob = await mc.convertToBlob({ type: 'image/png' });
+    const bmp = await decodeBitmap(blob);
+    if (closed) return;
+    const maskId = newId();
+    deps.assets.put(maskId, bmp);
+    deps.assets.putBlob?.(maskId, blob);
+    const item: FillItem = {
+      id: newId(), kind: 'fill', color, opacity, mask: maskId, x: box.x, y: box.y, w: box.w, h: box.h,
+      boil: { ...boil }, transform: IDENTITY,
+    };
+    if (!getLayer(p, layerId)) return; // layer vanished while decoding
+    commitProject(appendItem(p, layerId, item));
+    palette.noteUsed(color);
   }
 
   function drawOverlay(): void {
@@ -648,8 +728,104 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       if (live.kind === 'shape') drawItem(ctx, { ...live.item, transform: t }, deps.assets); // a few dozen points at most
       else live.preview.render(ctx, t, live.predicted); // incremental: only the new segment is drawn each frame
     }
+    if (live?.kind === 'lassofill') drawLassoFill(ctx, live.points);
+    if (live?.kind === 'pick' && pickPos) drawLoupe(ctx, pickPos);
+    if (sizing) drawSizeRing(ctx, null, settings[sizing.key].size, true);
+    else if (!live && hoverAt) {
+      const key = sizeKey();
+      if (key && tool !== 'fill' && tool !== 'lasso' && tool !== 'eyedropper' && tool !== 'select') drawSizeRing(ctx, hoverAt, settings[key].size, false);
+    }
     sel.draw(ctx);
     placeBar();
+  }
+
+  function drawLassoFill(ctx: OffscreenCanvasRenderingContext2D, pts: number[]): void {
+    if (pts.length < 4) return;
+    ctx.save();
+    ctx.setTransform(...viewMatrix(view));
+    ctx.beginPath();
+    ctx.moveTo(pts[0], pts[1]);
+    for (let i = 2; i + 1 < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+    ctx.closePath();
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = palette.color();
+    ctx.fill('nonzero');
+    ctx.restore();
+    ctx.save();
+    ctx.setTransform(...viewMatrix(view));
+    ctx.beginPath();
+    ctx.moveTo(pts[0], pts[1]);
+    for (let i = 2; i + 1 < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); // stroke in screen px
+    ctx.lineWidth = 1.5 * dpr;
+    ctx.setLineDash([5 * dpr, 4 * dpr]);
+    ctx.strokeStyle = '#2b2840';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** The picked color in a ring above the pen (below it near the top edge). */
+  function drawLoupe(ctx: OffscreenCanvasRenderingContext2D, at: [number, number]): void {
+    const [sx, sy] = canvasToScreen(view, at[0], at[1]);
+    const r = 24 * dpr, gap = 62 * dpr;
+    const cy = sy - gap < r + 4 ? sy + gap : sy - gap;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(sx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = palette.color();
+    ctx.fill();
+    ctx.lineWidth = 5 * dpr;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.lineWidth = 1.5 * dpr;
+    ctx.strokeStyle = '#2b2840';
+    ctx.beginPath();
+    ctx.arc(sx, cy, r + 2.5 * dpr, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Outline of the brush tip at its real on-screen size: at the pen (hover), or mid-screen with the number (sizing). */
+  function drawSizeRing(ctx: OffscreenCanvasRenderingContext2D, at: [number, number] | null, size: number, label: boolean): void {
+    let sx: number, sy: number;
+    if (at) [sx, sy] = canvasToScreen(view, at[0], at[1]);
+    else { sx = overlay.width / 2; sy = overlay.height / 2; }
+    const r = Math.max(1.5 * dpr, (size / 2) * view.scale);
+    const square = (sizing ? sizing.key : sizeKey()) === 'pixel';
+    const path = () => {
+      ctx.beginPath();
+      if (square) ctx.rect(sx - r, sy - r, 2 * r, 2 * r);
+      else ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    };
+    ctx.save();
+    path();
+    ctx.lineWidth = 3 * dpr;
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.stroke();
+    ctx.lineWidth = 1.2 * dpr;
+    ctx.strokeStyle = '#2b2840';
+    ctx.stroke();
+    if (label) {
+      const text = `${size} px`;
+      ctx.font = `600 ${15 * dpr}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const ty = sy + r + 22 * dpr;
+      const w = ctx.measureText(text).width + 18 * dpr;
+      ctx.fillStyle = 'rgba(43,40,64,0.85)';
+      ctx.beginPath();
+      ctx.roundRect(sx - w / 2, ty - 13 * dpr, w, 26 * dpr, 13 * dpr);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(text, sx, ty);
+    }
+    ctx.restore();
+  }
+
+  /** Which brush settings the size ring and the three-finger slide apply to. */
+  function sizeKey(): SettingsKey {
+    if (tool === 'eraser') return 'eraser';
+    return isBrush(tool) ? tool : lastBrush;
   }
 
   const tracker = new PenTracker(stage, {
@@ -666,6 +842,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     onStrokeEnd,
     onStrokeCancel: onStrokeEnd,
     onPenActivity: (t) => gesture.notePen(t),
+    onHover: (x, y) => { hoverAt = [x, y]; overlayDirty = true; },
+    onHoverEnd: () => { if (hoverAt) { hoverAt = null; overlayDirty = true; } },
     onTouch: (kind, id, x, y, t) => {
       if (exporting) { gesture.cancel(); return; } // no undo/redo taps or pinches under the export dialog
       if (kind === 'down') { popover.close(); gesture.down(id, x, y, t); }
@@ -684,6 +862,20 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const r = stage.getBoundingClientRect();
     const moved: View = { ...view, tx: view.tx + dx * dpr, ty: view.ty + dy * dpr };
     setView(zoomAround(moved, scale, (cx - r.left) * dpr, (cy - r.top) * dpr));
+  };
+  // Three fingers sliding up grow the brush, down shrink it (the size slider's curve, so small sizes stay fine-grained).
+  gesture.onSize = (dy) => {
+    if (exporting) return;
+    if (!sizing) { const key = sizeKey(); sizing = { key, pos: sizeToSlider(settings[key].size) }; }
+    sizing.pos = Math.max(0, Math.min(SLIDER_STEPS, sizing.pos - (dy / SIZE_SLIDE_PX) * SLIDER_STEPS));
+    settings[sizing.key].size = sliderToSize(sizing.pos);
+    overlayDirty = true;
+  };
+  gesture.onSizeEnd = () => {
+    if (!sizing) return;
+    sizing = null;
+    persistSettings();
+    overlayDirty = true;
   };
 
   // Mouse conveniences for PC testing: wheel zooms around the cursor, middle-drag pans.
@@ -772,6 +964,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       closed = true;
       cancelAnimationFrame(raf);
       clearTimeout(toastTimer);
+      cancelHold();
       tracker.dispose();
       ro.disconnect();
       stage.removeEventListener('wheel', onWheel);
@@ -790,7 +983,7 @@ function loadToolState(): { tool: ToolId; lastBrush: BrushId; shape: ShapeKind }
   try {
     const s = JSON.parse(safeStorage()?.getItem(TOOL_KEY) ?? 'null');
     if (!s) return fallback;
-    const tools: ToolId[] = [...BRUSHES, 'eraser', 'fill', 'shape'];
+    const tools: ToolId[] = [...BRUSHES, 'eraser', 'fill', 'lasso', 'shape'];
     return {
       tool: tools.includes(s.tool) ? s.tool : fallback.tool,
       lastBrush: BRUSHES.includes(s.lastBrush) ? s.lastBrush : fallback.lastBrush,

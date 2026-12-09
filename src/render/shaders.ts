@@ -40,7 +40,14 @@ uniform float uOpacity;
 out vec4 outColor;
 void main() { outColor = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0) * uOpacity; }`;
 
-export const BOIL_TYPES: BoilType[] = ['boil', 'shimmer', 'sparkle', 'glow', 'none'];
+/** Every boil type, in the order the pickers show them. The shader's TYPE number is the index here. */
+export const BOIL_TYPES: BoilType[] = ['boil', 'wiggle', 'scratch', 'shake', 'chalk', 'echo', 'shimmer', 'sparkle', 'glow', 'none'];
+export const BOIL_LABELS: Record<BoilType, string> = {
+  boil: 'Boil', wiggle: 'Wiggle', scratch: 'Scratch', shake: 'Shake', chalk: 'Chalk', echo: 'Echo',
+  shimmer: 'Shimmer', sparkle: 'Sparkle', glow: 'Glow', none: 'None',
+};
+/** Strength runs 0..MAX_STRENGTH; 100 is the classic boil, above that the wobble gets bigger and broader. */
+export const MAX_STRENGTH = 300;
 
 /** Tunables (canvas px unless noted). */
 export const BOIL = {
@@ -57,7 +64,34 @@ export const BOIL = {
   glowR1: 4,
   glowR2: 9,
   glowAlpha: 0.5,
+  wiggleFreq: 0.3, // × noiseScale: broad, slow-looking sway
+  wiggleAmp: 2.5, // × displacement
+  scratchFreq: 3.5, // × noiseScale: fine, scratchy edges
+  scratchAmp: 0.5,
+  shakeAmp: 1.2, // whole-stroke jump per frame, × displacement
+  shakeBoil: 0.35, // plus a little ordinary boil
+  chalkCell: 3, // grain size, canvas px
+  chalkHoles: 0.3, // share of grains knocked out each frame
+  echoGap: 3, // px between the line and its ghost, plus 0.8 × displacement
+  echoAlpha: 0.4,
 };
+
+/** How far (canvas px) a boil setting's pass can reach beyond what was drawn. Pure. */
+export function effectPad(b: { type: BoilType; strength: number }): number {
+  const D = BOIL.maxDisp * (Math.max(0, Math.min(MAX_STRENGTH, b.strength || 0)) / 100) * Math.SQRT2;
+  let reach: number;
+  switch (b.type) {
+    case 'none': return 2;
+    case 'wiggle': reach = D * BOIL.wiggleAmp; break;
+    case 'scratch': reach = D * BOIL.scratchAmp; break;
+    case 'shake': reach = D * (BOIL.shakeAmp + BOIL.shakeBoil); break;
+    case 'echo': reach = D * 1.8 + BOIL.echoGap; break;
+    case 'sparkle': reach = D + BOIL.sparkleArm[1] + 1; break;
+    case 'glow': reach = D + BOIL.glowR2; break;
+    default: reach = D;
+  }
+  return Math.ceil(reach) + 4;
+}
 
 const f = (n: number) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
 
@@ -79,11 +113,7 @@ export function boilFragment(type: BoilType): string {
 precision highp float;
 precision highp int;
 #define TYPE ${T}
-#define T_BOIL 0
-#define T_SHIMMER 1
-#define T_SPARKLE 2
-#define T_GLOW 3
-#define T_NONE 4
+${BOIL_TYPES.map((t, i) => `#define T_${t.toUpperCase()} ${i}`).join('\n')}
 
 uniform sampler2D uTex;
 uniform mat3 uInv;
@@ -130,9 +160,19 @@ float fbm(vec2 q) {
   }
   return s / norm;
 }
-vec2 displacement(vec2 p) {
-  float disp = uStrength * ${f(BOIL.maxDisp)};
-  vec2 q = p * ${f(BOIL.noiseScale)} + uSeed;
+#if TYPE == T_WIGGLE
+const float FREQ = ${f(BOIL.noiseScale * BOIL.wiggleFreq)}, AMP = ${f(BOIL.wiggleAmp)};
+#elif TYPE == T_SCRATCH
+const float FREQ = ${f(BOIL.noiseScale * BOIL.scratchFreq)}, AMP = ${f(BOIL.scratchAmp)};
+#elif TYPE == T_SHAKE
+const float FREQ = ${f(BOIL.noiseScale)}, AMP = ${f(BOIL.shakeBoil)};
+#else
+const float FREQ = ${f(BOIL.noiseScale)}, AMP = 1.0;
+#endif
+vec2 displacement(vec2 p, float salt) {
+  float disp = uStrength * ${f(BOIL.maxDisp)} * AMP;
+  // Past strength 100 the noise also gets broader, so big wobbles bend the line instead of tearing it.
+  vec2 q = p * (FREQ / max(1.0, sqrt(uStrength))) + uSeed + salt;
   return (vec2(fbm(q), fbm(q + 19.1)) - 0.5) * 2.0 * disp;
 }
 
@@ -162,13 +202,31 @@ void main() {
 #if TYPE == T_NONE
   vec4 c = src(p);
 #else
-  vec2 o = displacement(p);
+  vec2 o = displacement(p, 0.0);
+#if TYPE == T_SHAKE
+  // The whole stroke jumps to a new spot each frame.
+  o += (vec2(hashF(uSeed, 0x31u), hashF(uSeed, 0x32u)) - 0.5) * 2.0 * uStrength * ${f(BOIL.maxDisp * BOIL.shakeAmp)};
+#endif
   vec4 c = src(p + o);
+#endif
+  float s1 = min(uStrength, 1.0); // looks (flicker, glints, halo) top out at strength 100; only the wobble keeps growing
+
+#if TYPE == T_CHALK
+  // Grain knocked out of the line, re-rolled every frame.
+  if (hashCell(ivec2(floor(p / ${f(BOIL.chalkCell)})), floatBitsToUint(uSeed) ^ 0xc4a1u) < ${f(BOIL.chalkHoles)}) c *= 0.3;
+#endif
+
+#if TYPE == T_ECHO
+  // A fainter copy of the line, knocked off in a new direction each frame, boiling on its own.
+  float ea = hashF(uSeed, 0xe1u) * 6.2831853;
+  vec2 eo = displacement(p, 41.7) + (${f(BOIL.echoGap)} + 0.8 * uStrength * ${f(BOIL.maxDisp)}) * vec2(cos(ea), sin(ea));
+  vec4 e = src(p + eo) * ${f(BOIL.echoAlpha)};
+  c = c + e * (1.0 - c.a);
 #endif
 
 #if TYPE == T_SHIMMER
-  float k = 1.0 + ${f(BOIL.shimmerGain)} * (hashF(uSeed, 0x51u) - 0.5) * uStrength;
-  float hue = (hashF(uSeed, 0xa3u) - 0.5) * 2.0 * radians(${f(BOIL.shimmerHueDeg)}) * uStrength;
+  float k = 1.0 + ${f(BOIL.shimmerGain)} * (hashF(uSeed, 0x51u) - 0.5) * s1;
+  float hue = (hashF(uSeed, 0xa3u) - 0.5) * 2.0 * radians(${f(BOIL.shimmerHueDeg)}) * s1;
   c.rgb = clamp(hueRotate(c.rgb * k, hue), 0.0, c.a);
 #endif
 
@@ -191,7 +249,7 @@ void main() {
       glint = max(glint, g);
     }
   }
-  glint *= min(1.0, uStrength * 4.0);
+  glint *= min(1.0, s1 * 4.0);
   c = mix(c, vec4(1.0), clamp(glint, 0.0, 1.0));
 #endif
 
@@ -210,7 +268,7 @@ void main() {
   }
   vec3 col = bestC.a > 0.0 ? bestC.rgb / bestC.a : vec3(0.0);
   float pulse = 0.85 + 0.15 * cos(6.2831853 * uPhase); // one cycle per loop
-  float ha = best * ${f(BOIL.glowAlpha)} * uStrength * pulse;
+  float ha = best * ${f(BOIL.glowAlpha)} * s1 * pulse;
   c = c + vec4(col * ha, ha) * (1.0 - c.a);
 #endif
 

@@ -3,18 +3,19 @@ import { IDENTITY, type BoilType, type DrawingLayer, type ImageLayer, type Mat2D
 import type { AssetCache } from '../render/brushes';
 import { decodeBitmap } from '../render/assets';
 import { Compositor } from '../render/compositor';
+import { BOIL_TYPES } from '../render/shaders';
 import { canvasToScreen, fitView, type View } from '../render/view';
 
 const W = 1080, H = 1350;
-const TYPES: BoilType[] = ['boil', 'shimmer', 'sparkle', 'glow', 'none'];
+const TYPES: BoilType[] = BOIL_TYPES;
 const COLORS = ['#1b3a8a', '#b4237a', '#0f766e', '#ea580c', '#222222'];
-const ROW_H = 150, TOP = 90;
+const ROW_H = 78, TOP = 60;
 
 function wavyPoints(y: number, seed: number): number[] {
   const pts: number[] = [];
   for (let i = 0; i <= 80; i++) {
     const x = 90 + (i / 80) * 900;
-    pts.push(x, y + Math.sin(i * 0.19 + seed) * 28 + Math.sin(i * 0.53 + seed * 2) * 8);
+    pts.push(x, y + Math.sin(i * 0.19 + seed) * 18 + Math.sin(i * 0.53 + seed * 2) * 8);
   }
   return pts;
 }
@@ -48,7 +49,7 @@ const HALF_AT: [number, number] = [860, 1130];
 
 function buildProject(strength: number, timing: Timing): Project {
   const items: StrokeItem[] = TYPES.map((type, i) => ({
-    id: 'stroke-' + type, transform: IDENTITY, kind: 'stroke', brush: 'pen', color: COLORS[i], size: 10, opacity: 1,
+    id: 'stroke-' + type, transform: IDENTITY, kind: 'stroke', brush: 'pen', color: COLORS[i % COLORS.length], size: 10, opacity: 1,
     points: wavyPoints(TOP + i * ROW_H, i * 1.7), boil: { type, strength }, seed: 100 + i,
   }));
   const strokes: DrawingLayer = { kind: 'drawing', id: 'strokes', name: 'Strokes', visible: true, opacity: 1, items };

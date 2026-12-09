@@ -32,6 +32,11 @@ describe('brush settings', () => {
     expect(s.pen).toEqual({ size: 200, opacity: 0.5, boil: { type: 'glow', strength: 70 } });
     expect(s.pencil.boil).toEqual(DEFAULT_SETTINGS.pencil.boil);
   });
+  test('strength goes up to 300 and new boil types load', () => {
+    const s = loadSettings(mem(JSON.stringify({ pen: { boil: { type: 'wiggle', strength: 999 } }, pencil: { boil: { type: 'echo', strength: 250 } } })));
+    expect(s.pen.boil).toEqual({ type: 'wiggle', strength: 300 });
+    expect(s.pencil.boil).toEqual({ type: 'echo', strength: 250 });
+  });
   test('corrupt storage gives defaults', () => {
     expect(loadSettings(mem('{nope'))).toEqual(DEFAULT_SETTINGS);
   });

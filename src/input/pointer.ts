@@ -40,6 +40,10 @@ export interface PenTrackerOpts {
   onTouch(kind: 'down' | 'move' | 'up' | 'cancel', id: number, x: number, y: number, t: number): void;
   /** The pen went down, moved or hovered at time t (event timeStamp, ms). */
   onPenActivity?(t: number): void;
+  /** The pen (or a mouse with no button down) hovers at canvas (x, y) without drawing. */
+  onHover?(x: number, y: number): void;
+  /** The hovering pen or mouse left the drawing area. */
+  onHoverEnd?(): void;
 }
 
 export class PenTracker {
@@ -55,6 +59,7 @@ export class PenTracker {
     this.on('pointerup', this.onUp);
     this.on('pointercancel', this.onCancel);
     this.on('pointermove', this.onHoverMove);
+    this.on('pointerleave', this.onLeave);
     // lower latency where supported, otherwise plain pointermove
     this.on('onpointerrawupdate' in window ? 'pointerrawupdate' : 'pointermove', this.onStrokeMove);
   }
@@ -131,9 +136,24 @@ export class PenTracker {
   };
 
   private onHoverMove = (e: PointerEvent): void => {
+    if (e.pointerType === 'mouse' && this.strokeId === null && e.buttons === 0) {
+      const [x, y] = this.opts.toCanvas(e.clientX, e.clientY);
+      this.opts.onHover?.(x, y);
+      return;
+    }
     if (e.pointerType !== 'pen') return;
-    if (this.strokeId === null) this.until = performance.now() + PEN_ACTIVE_GRACE_MS;
+    if (this.strokeId === null) {
+      this.until = performance.now() + PEN_ACTIVE_GRACE_MS;
+      if (!(e.buttons & 1)) {
+        const [x, y] = this.opts.toCanvas(e.clientX, e.clientY);
+        this.opts.onHover?.(x, y);
+      }
+    }
     this.opts.onPenActivity?.(e.timeStamp);
+  };
+
+  private onLeave = (e: PointerEvent): void => {
+    if (e.pointerType === 'pen' || e.pointerType === 'mouse') this.opts.onHoverEnd?.();
   };
 
   private onUp = (e: PointerEvent): void => {

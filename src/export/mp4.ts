@@ -65,7 +65,7 @@ const abortError = () => new DOMException('Export cancelled', 'AbortError');
 const nextTask = () => new Promise<void>((r) => setTimeout(r, 0));
 
 /** A dedicated full-size compositor (its own GL context) for the project. Dispose it when done. */
-function exportCompositor(p: Project, assets: AssetCache): { gl: OffscreenCanvas; comp: Compositor } {
+export function exportCompositor(p: Project, assets: AssetCache): { gl: OffscreenCanvas; comp: Compositor } {
   const gl = new OffscreenCanvas(p.width, p.height); // view null renders 1:1 only at this exact buffer size
   const comp = new Compositor(gl);
   try { comp.setProject(p, assets); } catch (e) { comp.dispose(); throw e; } // e.g. over the GPU texture limit

@@ -21,9 +21,16 @@ The app lives at https://johnnyhjhj.github.io/boilpaint/
 - [ ] **Pinch zoom:** pinch to zoom in and out, and drag with two fingers to pan. The pen should still draw at the right spot while zoomed.
 - [ ] **1 px brush:** set the brush to its smallest size. Draw a thin line. It should be crisp and single-pixel, not blurry.
 
+- [ ] **Hover ring:** hover the pen just above the screen with a brush picked. A ring the size of the brush follows the pen.
+- [ ] **Hold to pick a color:** press the pen on a color and hold it still for about half a second. A ring shows the picked color, and nothing is drawn. Slide while holding to pick another spot.
+- [ ] **Three-finger size:** put three fingers down and slide them up. The brush gets bigger, with the size shown mid-screen. Slide down and it gets smaller. A three-finger tap should still redo.
+- [ ] **Lasso fill:** pick the orange lasso tool and draw a loop. The inside fills with the current color.
+- [ ] **New boils:** try Wiggle, Scratch, Shake, Chalk and Echo, and Strength up to 300.
+
 ## 4. Animation and export
 - [ ] **Loop seam:** play your animation on loop. Watch the jump from the last frame to the first one. It should look smooth, not like a hitch.
 - [ ] **MP4:** export a 30 second MP4. When it says "Your video is ready", tap **Share** and send it through a messaging app (Messenger, Viber, anything). Open it on the other end and check it plays. Export again and tap **Save to device**: it should land in Downloads.
+- [ ] **GIF:** tap **GIF** in Export. Share it to a chat app. It should loop forever.
 - Note: .boil backups (Save as file) always download to Downloads rather than opening the share sheet, because Chrome can't share that kind of file.
 
 ## 5. Updates

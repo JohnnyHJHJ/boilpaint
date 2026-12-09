@@ -1,5 +1,5 @@
-export type BoilType = 'boil' | 'shimmer' | 'sparkle' | 'glow' | 'none';
-export interface BoilSetting { type: BoilType; strength: number } // 0..100
+export type BoilType = 'boil' | 'wiggle' | 'scratch' | 'shake' | 'chalk' | 'echo' | 'shimmer' | 'sparkle' | 'glow' | 'none';
+export interface BoilSetting { type: BoilType; strength: number } // 0..300 (MAX_STRENGTH)
 export type BrushId = 'pencil' | 'pen' | 'marker' | 'crayon' | 'spray' | 'pixel';
 export type Mat2D = [number, number, number, number, number, number]; // a b c d e f (canvas setTransform order)
 export interface Timing { hold: 1 | 2 | 3 | 4; frames: number } // frames 2..8

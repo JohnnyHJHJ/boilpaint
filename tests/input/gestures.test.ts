@@ -139,3 +139,43 @@ describe('GestureTracker taps after pen activity', () => {
     expect(g.up(3, 100)).toBeNull();
   });
 });
+
+describe('GestureTracker three-finger slide', () => {
+  function sized() {
+    const { g, out } = make();
+    const sizes: number[] = [];
+    let ends = 0;
+    g.onSize = (dy) => sizes.push(dy);
+    g.onSizeEnd = () => { ends++; };
+    return { g, out, sizes, ends: () => ends };
+  }
+  test('three fingers sliding up report negative dy and never pan or zoom', () => {
+    const { g, out, sizes, ends } = sized();
+    g.down(1, 100, 300, 0); g.down(2, 200, 300, 0); g.down(3, 300, 300, 0);
+    for (const id of [1, 2, 3]) g.move(id, id * 100, 270, 50);
+    expect(out).toHaveLength(0);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBeCloseTo(-30);
+    g.up(1, 400); g.up(2, 400);
+    expect(g.up(3, 400)).toBeNull(); // not a redo tap
+    expect(ends()).toBe(1);
+  });
+  test('a third finger joining a pan switches to sizing for the rest of the gesture', () => {
+    const { g, out, sizes } = sized();
+    g.down(1, 100, 300, 0); g.down(2, 200, 300, 0);
+    g.move(1, 100, 330, 20); g.move(2, 200, 330, 20);
+    const pans = out.length;
+    expect(pans).toBeGreaterThan(0);
+    g.down(3, 300, 330, 40);
+    g.move(3, 300, 360, 60);
+    expect(out.length).toBe(pans);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBeCloseTo(10); // centroid of three moved 30/3
+  });
+  test('three-finger tap without moving is still redo, with no size change', () => {
+    const { g, sizes } = sized();
+    g.down(1, 100, 100, 0); g.down(2, 200, 100, 10); g.down(3, 300, 100, 20);
+    g.move(2, 203, 102, 40);
+    g.up(1, 80); g.up(2, 90);
+    expect(g.up(3, 100)).toBe('redo');
+    expect(sizes).toHaveLength(0);
+  });
+});
