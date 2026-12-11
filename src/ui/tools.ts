@@ -13,7 +13,18 @@ export interface BrushSettings { size: number; opacity: number; boil: BoilSettin
 export type SettingsKey = BrushId | 'eraser';
 export type AllSettings = Record<SettingsKey, BrushSettings>;
 
-export const BRUSHES: BrushId[] = ['pencil', 'pen', 'marker', 'crayon', 'spray', 'pixel', 'halftone', 'tape'];
+/** Everyday drawing brushes, then the paper, print, paint and found-object ones. */
+export const DRAWING_BRUSHES: BrushId[] = ['pencil', 'pen', 'marker', 'crayon', 'spray', 'pixel'];
+export const MIXED_BRUSHES: BrushId[] = [
+  'halftone', 'riso', 'photocopy', 'linocut', 'gouache', 'watercolor', 'charcoal', 'glitter', 'tape', 'fold', 'stitch', 'staple', 'coffee',
+];
+export const BRUSHES: BrushId[] = [...DRAWING_BRUSHES, ...MIXED_BRUSHES];
+export type BrushGroup = 'drawing' | 'mixed';
+export const BRUSH_GROUP_LABELS: Record<BrushGroup, string> = { drawing: 'Drawing', mixed: 'Mixed media' };
+export const groupOf = (b: BrushId): BrushGroup => (DRAWING_BRUSHES.includes(b) ? 'drawing' : 'mixed');
+export const brushesIn = (g: BrushGroup): BrushId[] => (g === 'drawing' ? DRAWING_BRUSHES : MIXED_BRUSHES);
+/** Brushes that place one thing (pen pressure would do nothing). */
+export const NO_PRESSURE_BRUSHES: BrushId[] = ['tape', 'stitch', 'staple', 'coffee', 'fold', 'gouache'];
 /** What the rail shows: one slot for all brushes (it wears the current brush), then the other tools. */
 export type RailSlot = 'brush' | 'eraser' | 'fill' | 'lasso' | 'eyedropper' | 'shape';
 export const RAIL_SLOTS: RailSlot[] = ['brush', 'eraser', 'fill', 'lasso', 'eyedropper', 'shape'];
@@ -25,6 +36,8 @@ const SLIDER_STEPS = 1000;
 
 const LABELS: Record<ToolId, string> = {
   pencil: 'Pencil', pen: 'Pen', marker: 'Marker', crayon: 'Crayon', spray: 'Spray', pixel: 'Pixel', halftone: 'Halftone', tape: 'Tape',
+  fold: 'Fold line', riso: 'Risograph', linocut: 'Linocut', photocopy: 'Photocopy', gouache: 'Gouache', watercolor: 'Watercolor',
+  charcoal: 'Charcoal', glitter: 'Glitter', stitch: 'Stitch', staple: 'Staple', coffee: 'Coffee ring',
   eraser: 'Eraser', fill: 'Fill', lasso: 'Lasso', eyedropper: 'Eyedropper', shape: 'Shapes', select: 'Select',
 };
 
@@ -37,6 +50,17 @@ export const DEFAULT_SETTINGS: AllSettings = {
   pixel: { size: 8, opacity: 1, boil: { type: 'boil', strength: 40 }, pSize: 0, pOpacity: 0 },
   halftone: { size: 40, opacity: 1, boil: { type: 'boil', strength: 30 }, pSize: 50, pOpacity: 0 },
   tape: { size: 36, opacity: 0.8, boil: { type: 'shake', strength: 30 }, pSize: 0, pOpacity: 0 },
+  fold: { size: 16, opacity: 1, boil: { type: 'boil', strength: 20 }, pSize: 0, pOpacity: 0 },
+  riso: { size: 30, opacity: 1, boil: { type: 'boil', strength: 40 }, pSize: 50, pOpacity: 0 },
+  linocut: { size: 28, opacity: 1, boil: { type: 'boil', strength: 40 }, pSize: 50, pOpacity: 0 },
+  photocopy: { size: 14, opacity: 1, boil: { type: 'scratch', strength: 50 }, pSize: 50, pOpacity: 0 },
+  gouache: { size: 32, opacity: 1, boil: { type: 'boil', strength: 30 }, pSize: 0, pOpacity: 0 },
+  watercolor: { size: 40, opacity: 0.8, boil: { type: 'boil', strength: 30 }, pSize: 40, pOpacity: 30 },
+  charcoal: { size: 18, opacity: 1, boil: { type: 'chalk', strength: 50 }, pSize: 40, pOpacity: 40 },
+  glitter: { size: 30, opacity: 1, boil: { type: 'sparkle', strength: 60 }, pSize: 30, pOpacity: 0 },
+  stitch: { size: 8, opacity: 1, boil: { type: 'wiggle', strength: 30 }, pSize: 0, pOpacity: 0 },
+  staple: { size: 30, opacity: 1, boil: { type: 'shake', strength: 20 }, pSize: 0, pOpacity: 0 },
+  coffee: { size: 120, opacity: 1, boil: { type: 'boil', strength: 20 }, pSize: 0, pOpacity: 0 },
   eraser: { size: 30, opacity: 1, boil: { type: 'none', strength: 0 }, pSize: 0, pOpacity: 0 },
 };
 
@@ -228,7 +252,7 @@ export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: s
   strength.out.textContent = String(s.boil.strength);
   strength.row.classList.toggle('off', s.boil.type === 'none');
   root.appendChild(strength.row);
-  if (pressure && brush !== 'tape') root.appendChild(pressureSection(brush, s, pressure, changed));
+  if (pressure && !NO_PRESSURE_BRUSHES.includes(brush)) root.appendChild(pressureSection(brush, s, pressure, changed));
   return root;
 }
 

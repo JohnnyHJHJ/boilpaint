@@ -481,6 +481,30 @@ const MIXED_MEDIA_ICONS = {
   // a strip of mint washi tape with torn ends
   tape: line(`<path d="M3.5 13.5l1.2-1.6-.9-1.4L5 9l11.5-5.5 1.2 1.6.9-.2.4 1.8 1.5 1.2-.7 1.4L8 15.5l-1.4-.5-1 1.3z" fill="${MINT}" fill-opacity=".85"/>`
     + `<path d="M6.5 11.5l11-5.3" stroke="${WHITE}" stroke-width="1"/><path d="M8 20.5h12" stroke-dasharray="2 2"/>`),
+  // a sheet folded corner-down, crease shaded
+  fold: line(`<path d="M4 4h16v10l-6 6H4z" fill="${WHITE}"/><path d="M14 20v-6h6z" fill="${STEEL}"/><path d="M4 12l10 2" stroke-dasharray="2 2"/>`),
+  // two out-of-line print layers, pink and blue
+  riso: line(`<circle cx="10" cy="11" r="6.5" fill="#ff4fa3" fill-opacity=".85" stroke="none"/><circle cx="14" cy="13" r="6.5" fill="${BLUE}" fill-opacity=".75"/>`),
+  // a carving gouge on a dark block with white cuts
+  linocut: line(`<rect x="3" y="11" width="13" height="10" rx="1.5" fill="#2b2840"/><path d="M6 14.5l4-1M7 17.5l5-1.5" stroke="${WHITE}"/>`
+    + `<path d="M13 9l6-6 2 2-6 6z" fill="${WOOD}"/><path d="M13 9l-2 3 3-1" fill="${STEEL}"/>`),
+  // a copied page with toner specks
+  photocopy: line(`<rect x="5" y="3" width="14" height="18" rx="1.5" fill="${WHITE}"/><path d="M8 8h8M8 11h8M8 14h5" stroke-width="2.2"/>`
+    + `<circle cx="15.5" cy="17" r=".8" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r=".6" fill="currentColor" stroke="none"/>`),
+  // a flat brush with a thick, opaque yellow tip
+  gouache: line(`<path d="M15 3l6 6-4 4-6-6z" fill="${WOOD}"/><path d="M11 7l6 6-3 3-6-6z" fill="${STEEL}"/><path d="M8 10l6 6c-2 3-6 5-11 5 0-5 2-9 5-11z" fill="${YELLOW}"/>`),
+  // a soft blue wash with a darker pooled rim
+  watercolor: line(`<path d="M4 15c0-5 4-10 9-10s7 4 7 8-4 7-9 7-7-1-7-5z" fill="${SKY}" stroke="${BLUE}"/><path d="M8 12c2-2 5-3 8-2" stroke="${WHITE}"/>`),
+  // a black charcoal stick with smudge
+  charcoal: line(`<path d="M4 20c4-1 8-3 12-6" stroke="${STEEL}" stroke-width="4" opacity=".6"/><path d="M13 5l6 6-5 5-6-6z" fill="#3a3a48"/>`),
+  // sparkly flakes
+  glitter: line(`<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" fill="${YELLOW}"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z" fill="${PINK}"/><circle cx="6" cy="18" r="1.3" fill="${PURPLE}"/>`),
+  // a needle and a dashed red thread
+  stitch: line(`<path d="M3 18c4-6 10-8 18-9" stroke="${RED}" stroke-dasharray="3 2.5" stroke-width="2"/><path d="M15 4l5 5" stroke-width="2"/><circle cx="16.3" cy="5.3" r=".7" fill="${WHITE}"/>`),
+  // a metal staple
+  staple: line(`<path d="M5 15V9h14v6" fill="none" stroke-width="2.4"/><path d="M5 9h14" stroke="${STEEL}" stroke-width="1.2"/>`),
+  // a brown coffee ring stain
+  coffee: line(`<circle cx="12" cy="12" r="7.5" fill="#f3e3cc" stroke="#8a5a2b" stroke-width="2"/><path d="M6.5 9a7 7 0 0 1 6-4" stroke="#8a5a2b" stroke-width="1" opacity=".5"/><circle cx="20.5" cy="18" r="1" fill="#8a5a2b" stroke="none"/>`),
 };
 
 type IconKey = keyof typeof PIXEL_ICONS | keyof typeof MIXED_MEDIA_ICONS;

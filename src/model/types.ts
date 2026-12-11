@@ -1,6 +1,7 @@
 export type BoilType = 'boil' | 'wiggle' | 'scratch' | 'shake' | 'chalk' | 'echo' | 'shimmer' | 'sparkle' | 'glow' | 'none';
 export interface BoilSetting { type: BoilType; strength: number } // 0..300 (MAX_STRENGTH)
-export type BrushId = 'pencil' | 'pen' | 'marker' | 'crayon' | 'spray' | 'pixel' | 'halftone' | 'tape';
+export type BrushId = 'pencil' | 'pen' | 'marker' | 'crayon' | 'spray' | 'pixel'
+  | 'halftone' | 'tape' | 'fold' | 'riso' | 'linocut' | 'photocopy' | 'gouache' | 'watercolor' | 'charcoal' | 'glitter' | 'stitch' | 'staple' | 'coffee';
 export type Mat2D = [number, number, number, number, number, number]; // a b c d e f (canvas setTransform order)
 export interface Timing { hold: 1 | 2 | 3 | 4; frames: number } // frames 2..8
 interface ItemBase { id: string; transform: Mat2D }
@@ -12,9 +13,10 @@ export interface StrokeItem extends ItemBase { kind: 'stroke'; brush: BrushId; c
 export interface ShapeItem extends ItemBase { kind: 'shape'; shape: 'line' | 'rect' | 'ellipse'; brush: BrushId; color: string; size: number; opacity: number; a: [number, number]; b: [number, number]; boil: BoilSetting; seed: number }
 /**
  * Lasso looks beyond a flat fill: 'raise' lifts what is inside off the page (light from the top left, a shadow
- * outside), 'press' pushes it into the page, 'torn' is a torn piece of colored paper laid on top.
+ * outside), 'press' pushes it into the page, 'torn' / 'cut' are pieces of colored paper laid on top, 'crumple' creases
+ * what is inside, 'stamp' prints the color patchily and 'scribble' hatches it.
  */
-export type FillEffect = 'raise' | 'press' | 'torn';
+export type FillEffect = 'raise' | 'press' | 'torn' | 'cut' | 'crumple' | 'stamp' | 'scribble';
 /** A solid fill, or (with `effect`) a raised, pressed-in or torn-paper area; `depth`: how far it lifts, canvas px. */
 export interface FillItem extends ItemBase { kind: 'fill'; color: string; opacity: number; mask: string /* asset id, 8-bit alpha PNG */; x: number; y: number; w: number; h: number; boil: BoilSetting; effect?: FillEffect; depth?: number }
 export interface EraseItem extends ItemBase { kind: 'erase'; size: number; points: number[] }

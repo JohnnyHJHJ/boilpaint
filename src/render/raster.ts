@@ -1,4 +1,4 @@
-import { fillSpill } from '../model/mixed-media';
+import { fillSpill, strokeSpill } from '../model/mixed-media';
 import { apply, itemBounds } from '../model/geometry';
 import type { Run } from '../model/runs';
 import type { Item } from '../model/types';
@@ -54,7 +54,8 @@ export function opsBounds(ops: readonly Item[], w: number, h: number): Box | nul
     }
     const b = itemBounds(it);
     if (b.w <= 0 && b.h <= 0) continue;
-    const extra = it.kind === 'fill' ? fillSpill(it) : Math.max(0, sc - 1) * (it.size / 2) + 2;
+    const extra = it.kind === 'fill' ? fillSpill(it) : Math.max(0, sc - 1) * (it.size / 2) + 2
+      + strokeSpill(it.brush, it.size, it.kind === 'stroke' ? it.points : [...it.a, ...it.b]) * sc;
     x0 = Math.min(x0, b.x - extra); y0 = Math.min(y0, b.y - extra);
     x1 = Math.max(x1, b.x + b.w + extra); y1 = Math.max(y1, b.y + b.h + extra);
   }

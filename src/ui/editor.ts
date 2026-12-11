@@ -36,7 +36,7 @@ import { SelectionOverlay } from './selection';
 import { alphaFactor, loadCurve, saveCurve, sizeFactor, type PressureCurve } from '../model/pressure';
 import { PAPER_LABELS, PAPER_TYPES, paperTile } from '../render/paper';
 import {
-  BOIL_LABELS, BRUSHES, BRUSH_LABELS, MAX_SIZE, SHAPE_LABELS, brushPanel, buildRail, chips, el, iconButton, isBrush, loadSettings,
+  BOIL_LABELS, BRUSHES, BRUSH_GROUP_LABELS, BRUSH_LABELS, MAX_SIZE, brushesIn, groupOf, type BrushGroup, SHAPE_LABELS, brushPanel, buildRail, chips, el, iconButton, isBrush, loadSettings,
   safeStorage, saveSettings, sizeToSlider, sliderToSize, type BrushSettings, type RailSlot, type SettingsKey, type ShapeKind, type ToolId,
 } from './tools';
 
@@ -739,22 +739,30 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const box = el('div', 'bp-panel');
     const row = el('div', 'bp-brushrow');
     const holder = el('div');
+    let shown = current;
     const render = (b: BrushId) => {
+      shown = b;
       for (const c of row.children) (c as HTMLElement).classList.toggle('on', (c as HTMLElement).dataset.brush === b);
       const panel = brushPanel(b, settings[b], palette.color(), persistSettings, curveHost);
       panel.classList.add('bp-nested');
       holder.replaceChildren(panel);
     };
-    for (const b of BRUSHES) {
-      const btn = iconButton(b, BRUSH_LABELS[b], 'bp-brushpick');
-      btn.dataset.brush = b;
-      btn.addEventListener('click', () => {
-        if (select) setTool(b); else { lastBrush = b; setTool(tool); }
-        render(b);
-      });
-      row.appendChild(btn);
-    }
-    box.append(row, holder);
+    const fillRow = (g: BrushGroup) => {
+      row.replaceChildren();
+      for (const b of brushesIn(g)) {
+        const btn = iconButton(b, BRUSH_LABELS[b], 'bp-brushpick');
+        btn.dataset.brush = b;
+        btn.classList.toggle('on', b === shown);
+        btn.addEventListener('click', () => {
+          if (select) setTool(b); else { lastBrush = b; setTool(tool); }
+          render(b);
+        });
+        row.appendChild(btn);
+      }
+    };
+    const tabs = chips<BrushGroup>(['drawing', 'mixed'], BRUSH_GROUP_LABELS, groupOf(current), fillRow);
+    box.append(tabs, row, holder);
+    fillRow(groupOf(current));
     render(current);
     return box;
   }

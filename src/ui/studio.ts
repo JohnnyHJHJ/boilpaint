@@ -6,7 +6,7 @@ import { buildLayersPanel, type LayersCtx } from './layers-panel';
 import { colorSetView } from './palette-panel';
 import type { CurveHost } from './pressure-ui';
 import {
-  BRUSHES, BRUSH_LABELS, SHAPE_LABELS, brushPanel, el, iconButton, isBrush, preview, safeStorage, toolLabel,
+  BRUSH_GROUP_LABELS, BRUSH_LABELS, SHAPE_LABELS, brushPanel, brushesIn, groupOf, type BrushGroup, el, iconButton, isBrush, preview, safeStorage, toolLabel,
   type AllSettings, type SettingsKey, type ShapeKind, type ToolId,
 } from './tools';
 
@@ -200,9 +200,13 @@ export function buildStudio(host: StudioHost): Studio {
   let pendingProp = false;
   let propKey = '', propSize = -1, listKey = '';
 
+  let viewGroup: BrushGroup | null = null; // the brush list's tab, when picked by hand
+  let groupFor = '';
   function renderList(): void {
     const t = host.tool(), b = host.lastBrush();
-    const key = `${t}|${b}|${host.shapeKind()}|${host.color()}`;
+    if (groupFor !== b) { groupFor = b; viewGroup = null; } // a new brush shows its own group
+    const group = viewGroup ?? groupOf(b);
+    const key = `${t}|${b}|${host.shapeKind()}|${host.color()}|${group}|${host.lassoLook()}`;
     if (key === listKey) return;
     listKey = key;
     listBox.replaceChildren();
@@ -217,9 +221,22 @@ export function buildStudio(host: StudioHost): Studio {
       return row;
     };
     const note = (text: string) => listBox.appendChild(el('p', 'bp-note bp-sub-note', text));
+    /** Drawing / Mixed media tabs, then that group's brushes. */
+    const brushList = (keepTool: boolean) => {
+      const tabs = el('div', 'bp-sub-kinds');
+      for (const g of ['drawing', 'mixed'] as BrushGroup[]) {
+        const c = el('button', 'bp-chip', BRUSH_GROUP_LABELS[g]);
+        c.type = 'button';
+        c.classList.toggle('on', g === group);
+        c.addEventListener('click', () => { viewGroup = g; listKey = ''; renderList(); });
+        tabs.appendChild(c);
+      }
+      listBox.appendChild(tabs);
+      for (const br of brushesIn(group)) listBox.appendChild(brushRow(br, keepTool));
+    };
     if (isBrush(t)) {
       listTitle.textContent = 'Brushes';
-      for (const br of BRUSHES) listBox.appendChild(brushRow(br, false));
+      brushList(false);
     } else if (t === 'eraser') {
       listTitle.textContent = 'Eraser';
       note('Rubs out ink on the layer you are on. The pen’s side button erases with any tool.');
@@ -235,7 +252,7 @@ export function buildStudio(host: StudioHost): Studio {
       }
       listBox.appendChild(kinds);
       listBox.appendChild(el('div', 'bp-row-label bp-sub-label', 'Drawn with'));
-      for (const br of BRUSHES) listBox.appendChild(brushRow(br, true));
+      brushList(true);
     } else if (t === 'fill' || t === 'lasso') {
       listTitle.textContent = toolLabel(t);
       if (t === 'lasso') {
@@ -251,7 +268,7 @@ export function buildStudio(host: StudioHost): Studio {
       }
       note(t === 'fill' ? 'Tap an area to fill it with the color.' : `${LASSO_NOTES[host.lassoLook()]}.`);
       listBox.appendChild(el('div', 'bp-row-label bp-sub-label', 'Boils like'));
-      for (const br of BRUSHES) listBox.appendChild(brushRow(br, true));
+      brushList(true);
     } else if (t === 'eyedropper') {
       listTitle.textContent = 'Eyedropper';
       note('Tap the canvas to take its color. With any brush you can also hold the pen still for a moment.');

@@ -1,9 +1,11 @@
 import { FILL_EFFECTS, LASSO_LABELS } from '../model/mixed-media';
 import type { BoilType, BrushId } from '../model/types';
 import { colorSetView } from './palette-panel';
+import { ICONS } from './icons';
 import type { StudioHost } from './studio';
 import {
-  BOIL_LABELS, BOIL_TYPES, BRUSHES, BRUSH_LABELS, MAX_STRENGTH, SHAPE_LABELS, clampSize, el, iconButton, isBrush,
+  BOIL_LABELS, BOIL_TYPES, BRUSHES, BRUSH_LABELS, DRAWING_BRUSHES, MAX_STRENGTH, MIXED_BRUSHES, NO_PRESSURE_BRUSHES, SHAPE_LABELS,
+  clampSize, el, groupOf, iconButton, isBrush,
   sizeToSlider, sliderToSize, toolLabel, type SettingsKey, type ShapeKind, type ToolId,
 } from './tools';
 
@@ -26,20 +28,30 @@ export interface Compact {
   refreshColor(): void;
 }
 
-const GRID: ToolId[] = [...BRUSHES, 'eraser', 'fill', 'lasso', 'eyedropper', 'shape', 'select'];
+/** The grid: the drawing brushes, one slot for the mixed-media brushes (wearing the last one used), then the tools. */
+const GRID: Array<ToolId | 'mixed'> = [...DRAWING_BRUSHES, 'mixed', 'eraser', 'fill', 'lasso', 'eyedropper', 'shape', 'select'];
 
 export function buildCompact(host: CompactHost): Compact {
   const root = el('aside', 'bp-compact');
 
   // ---- tools ----
   const grid = el('div', 'bp-c-tools');
-  const toolBtns = new Map<ToolId, HTMLButtonElement>();
+  const toolBtns = new Map<ToolId | 'mixed', HTMLButtonElement>();
+  let lastMixed: BrushId = groupOf(host.lastBrush()) === 'mixed' ? host.lastBrush() : 'halftone';
   for (const t of GRID) {
-    const b = iconButton(t, toolLabel(t), 'bp-c-tool');
-    b.addEventListener('click', () => host.setTool(t));
+    const b = t === 'mixed' ? iconButton(lastMixed, 'Mixed media brushes', 'bp-c-tool') : iconButton(t, toolLabel(t), 'bp-c-tool');
+    b.addEventListener('click', () => host.setTool(t === 'mixed' ? lastMixed : t));
     toolBtns.set(t, b);
     grid.appendChild(b);
   }
+  // Which mixed-media brush: shown while one is in use.
+  const mixedRow = el('div', 'bp-c-kinds bp-c-brushes');
+  const mixedBtns = MIXED_BRUSHES.map((b) => {
+    const c = iconButton(b, BRUSH_LABELS[b], 'bp-c-mini');
+    c.addEventListener('click', () => host.setTool(b));
+    mixedRow.appendChild(c);
+    return [b, c] as const;
+  });
 
   // ---- settings rows ----
   const title = el('div', 'bp-c-title');
@@ -93,7 +105,7 @@ export function buildCompact(host: CompactHost): Compact {
   const note = el('p', 'bp-note bp-c-note');
 
   const settingsBox = el('div', 'bp-c-settings');
-  settingsBox.append(title, shapeRow, lassoRow, brushRow, size.row, opacity.row, boilRow, strength.row, pressHead, pSize.row, pOpacity.row, note);
+  settingsBox.append(title, mixedRow, shapeRow, lassoRow, brushRow, size.row, opacity.row, boilRow, strength.row, pressHead, pSize.row, pOpacity.row, note);
 
   // ---- colors ----
   const colorHead = el('div', 'bp-c-colorhead');
@@ -141,7 +153,17 @@ export function buildCompact(host: CompactHost): Compact {
   /** Puts the current values in the rows (without rebuilding them, so a slider mid-drag keeps working). */
   function show(): void {
     const t = host.tool(), k = key();
-    for (const [id, b] of toolBtns) b.classList.toggle('active', id === t);
+    const lb = host.lastBrush();
+    if (groupOf(lb) === 'mixed' && lb !== lastMixed) {
+      lastMixed = lb;
+      const mb = toolBtns.get('mixed')!;
+      mb.innerHTML = ICONS[lb];
+      mb.title = `${BRUSH_LABELS[lb]} (mixed media)`;
+    }
+    const mixedOn = isBrush(t) && groupOf(t) === 'mixed';
+    for (const [id, b] of toolBtns) b.classList.toggle('active', id === 'mixed' ? mixedOn : id === t);
+    mixedRow.hidden = !mixedOn;
+    for (const [b, c] of mixedBtns) c.classList.toggle('active', b === t);
     const borrows = t === 'shape' || t === 'fill' || t === 'lasso';
     shapeRow.hidden = t !== 'shape';
     for (const [s, c] of shapeBtns) c.classList.toggle('on', s === host.shapeKind());
@@ -155,7 +177,7 @@ export function buildCompact(host: CompactHost): Compact {
     size.row.hidden = !st || t === 'fill' || t === 'lasso';
     opacity.row.hidden = !st || isEraser;
     boilRow.hidden = strength.row.hidden = !st || isEraser;
-    pressHead.hidden = pSize.row.hidden = !st || isEraser || k === 'tape' || t === 'fill' || t === 'lasso';
+    pressHead.hidden = pSize.row.hidden = !st || isEraser || NO_PRESSURE_BRUSHES.includes(k as BrushId) || t === 'fill' || t === 'lasso';
     pOpacity.row.hidden = pSize.row.hidden || k === 'pixel';
     note.hidden = !!st;
     note.textContent = t === 'eyedropper' ? 'Tap the canvas to take a color.' : t === 'select' ? 'Loop around ink to select it.' : '';

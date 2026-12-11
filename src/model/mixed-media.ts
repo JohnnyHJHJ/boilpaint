@@ -1,15 +1,21 @@
 import { mulberry32 } from './rng';
-import type { FillEffect, FillItem } from './types';
+import type { BrushId, FillEffect, FillItem } from './types';
 
 /** The lasso's looks, in menu order: a flat fill, then the mixed-media effects. */
 export type LassoLook = 'fill' | FillEffect;
-export const FILL_EFFECTS: LassoLook[] = ['fill', 'raise', 'press', 'torn'];
-export const LASSO_LABELS: Record<LassoLook, string> = { fill: 'Fill', raise: 'Raise', press: 'Press in', torn: 'Torn paper' };
+export const FILL_EFFECTS: LassoLook[] = ['fill', 'raise', 'press', 'torn', 'cut', 'crumple', 'stamp', 'scribble'];
+export const LASSO_LABELS: Record<LassoLook, string> = {
+  fill: 'Fill', raise: 'Raise', press: 'Press in', torn: 'Torn paper', cut: 'Cut paper', crumple: 'Crumple', stamp: 'Rubber stamp', scribble: 'Scribble',
+};
 export const LASSO_NOTES: Record<LassoLook, string> = {
   fill: 'Draw a loop: the inside fills, solid',
   raise: 'Draw a loop: whatever is inside lifts off the page, like paper pushed up from behind',
   press: 'Draw a loop: whatever is inside is pressed into the page',
   torn: 'Draw a loop: a torn piece of paper in your color is stuck on',
+  cut: 'Draw a loop: a scissor-cut piece of paper in your color is stuck on',
+  crumple: 'Draw a loop: whatever is inside gets creased, like paper scrunched up and smoothed flat',
+  stamp: 'Draw a loop: it prints in your color like a rubber stamp, patchy and uneven',
+  scribble: 'Draw a loop: the inside fills with loose pencil hatching in your color',
 };
 
 /** How far a raised or pressed area lifts, in canvas px, for a w x h drawing. */
@@ -19,7 +25,7 @@ export function effectDepth(w: number, h: number): number {
 
 /** Canvas px a fill can paint beyond its mask box (raised and torn pieces cast a shadow). Pure. */
 export function fillSpill(it: FillItem): number {
-  if (it.effect !== 'raise' && it.effect !== 'torn') return 1;
+  if (it.effect !== 'raise' && it.effect !== 'torn' && it.effect !== 'cut') return 1;
   const t = it.transform;
   const sc = Math.max(Math.hypot(t[0], t[1]), Math.hypot(t[2], t[3]));
   return Math.ceil(3 * (it.depth ?? 8) * sc) + 1;
@@ -89,3 +95,54 @@ export function halftoneThreshold(x: number, y: number, cell: number): number {
 
 /** Halftone cell size for a brush size: a few dots across the stroke. */
 export const halftoneCell = (size: number) => Math.max(3, size / 4);
+
+/** Each point moved `off` px sideways (to the left of the direction of travel, in y-down canvas space: +y for a line going right). Pure. */
+export function offsetPolyline(pts: number[], off: number): number[] {
+  const n = pts.length / 2;
+  if (n < 2 || off === 0) return pts.slice();
+  const out = new Array<number>(pts.length);
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+    let dx = pts[b * 2] - pts[a * 2], dy = pts[b * 2 + 1] - pts[a * 2 + 1];
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-9) { dx = 1; dy = 0; } else { dx /= len; dy /= len; }
+    out[i * 2] = pts[i * 2] - dy * off;
+    out[i * 2 + 1] = pts[i * 2 + 1] + dx * off;
+  }
+  return out;
+}
+
+export function polylineLength(pts: number[]): number {
+  let total = 0;
+  for (let i = 2; i + 1 < pts.length; i += 2) total += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]);
+  return total;
+}
+
+/** The point `dist` px along the line (clamped to its ends). Pure. */
+export function pointAtDistance(pts: number[], dist: number): [number, number] {
+  if (pts.length < 2) return [0, 0];
+  let left = Math.max(0, dist);
+  for (let i = 2; i + 1 < pts.length; i += 2) {
+    const len = Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]);
+    if (left <= len && len > 0) { const t = left / len; return [pts[i - 2] + (pts[i] - pts[i - 2]) * t, pts[i - 1] + (pts[i + 1] - pts[i - 1]) * t]; }
+    left -= len;
+  }
+  return [pts[pts.length - 2], pts[pts.length - 1]];
+}
+
+/** Px a stroke of this brush can paint beyond half its size around its points (soft halos, offset layers, rings). Pure. */
+export function strokeSpill(brush: BrushId, size: number, pts: number[]): number {
+  switch (brush) {
+    case 'halftone': case 'riso': case 'watercolor': case 'photocopy': return Math.ceil(size * 0.3);
+    case 'charcoal': return Math.ceil(size * 0.6);
+    case 'fold': return Math.ceil(size * 0.5);
+    case 'staple': return size;
+    case 'coffee': {
+      const n = pts.length / 2;
+      if (n === 0) return 0;
+      const r = Math.max(size / 2, Math.hypot(pts[n * 2 - 2] - pts[0], pts[n * 2 - 1] - pts[1]));
+      return Math.ceil(r * 1.25) - size / 2 + 2;
+    }
+    default: return 0;
+  }
+}

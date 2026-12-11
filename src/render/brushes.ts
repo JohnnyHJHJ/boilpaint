@@ -1,5 +1,6 @@
 import { halftoneCell, halftoneThreshold, simplifyPolyline } from '../model/mixed-media';
 import { mulberry32 } from '../model/rng';
+import { drawMixedBrush, drawMixedFill } from './mixed';
 import type { BrushId, FillItem, Item, Mat2D } from '../model/types';
 
 /** Decoded pictures by asset id. `ensure` (when present) loads ids that are decoded on demand, such as video frames. */
@@ -495,6 +496,7 @@ function drawBrush(
     case 'pixel': drawPixel(ctx, pts, color, size, opacity, pr?.w?.length ? pr.w : undefined); break;
     case 'halftone': drawHalftone(ctx, pts, color, size, opacity, smooth, pr); break;
     case 'tape': drawTape(ctx, pts, color, size, opacity, seed); break;
+    default: drawMixedBrush(ctx, brush, pts, color, size, opacity, seed, smooth, pr);
   }
 }
 
@@ -559,6 +561,7 @@ function drawFillEffect(ctx: Ctx, it: FillItem, mask: ImageBitmap): void {
   o.globalCompositeOperation = 'source-over';
   o.clearRect(0, 0, out.width, out.height);
   const put = (c: OffscreenCanvas, alpha: number) => { o.globalAlpha = alpha; o.drawImage(c, 0, 0); o.globalAlpha = 1; };
+  drawMixedFill(o, it, mask, P, W, H, d); // cut paper, crumple, stamp, scribble (draws nothing for the looks below)
 
   if (it.effect === 'raise' || it.effect === 'torn') {
     const lift = it.effect === 'torn' ? 0.6 : 1;
@@ -662,3 +665,7 @@ export function drawItem(ctx: OffscreenCanvasRenderingContext2D, it: Item, asset
   }
   ctx.restore();
 }
+
+// Shared with the mixed-media renderers (render/mixed.ts).
+export { TILE, at, cutBy, hasPress, layered, lerpAt, makeTile, maskAt, pointsBounds, scratch, strokePath, tintIn, walk };
+export type { Bounds, Ctx, Rng };

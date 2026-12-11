@@ -1,7 +1,8 @@
 import { PENCIL_ALPHA, applyPencilGrain, drawItem, pressurePath, type AssetCache } from '../render/brushes';
-import type { Mat2D, StrokeItem } from '../model/types';
+import type { BrushId, Mat2D, StrokeItem } from '../model/types';
 
 type Ctx = OffscreenCanvasRenderingContext2D;
+const WHOLE = new Set<BrushId>(['tape', 'stitch', 'staple', 'coffee', 'fold', 'gouache', 'watercolor']);
 
 /**
  * Incremental preview of the stroke under the pen. A screen-sized "prefix" canvas accumulates the stroke so far;
@@ -42,9 +43,10 @@ export class LiveStroke {
     if (key !== this.viewKey) this.reset(W, H, key); // view or size changed: rebuild once from the start
     const pts = this.look.points;
     const n = pts.length / 2;
-    if (this.look.brush === 'tape') {
-      // Tape is straight strips between the stroke's corners, so it is redrawn whole (a handful of strips) each frame.
-      drawItem(out, { ...this.look, points: pts.concat(predicted), w: undefined, a: undefined, transform: vm }, this.assets);
+    if (WHOLE.has(this.look.brush)) {
+      // These look at the whole stroke at once (tape strips, stitch spacing, a staple or ring between the ends, paint
+      // that pools or runs dry along its length), so they are redrawn whole each frame instead of piece by piece.
+      drawItem(out, { ...this.look, points: pts.concat(predicted), transform: vm }, this.assets); // predicted points get full pressure
       return;
     }
     if (n > this.drawn) {
