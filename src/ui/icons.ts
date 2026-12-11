@@ -102,7 +102,7 @@ const UNDO = [
   '................',
 ];
 
-export const ICONS = {
+const PIXEL_ICONS = {
   pencil: svg(outline(diag([
     { len: 1, w: 0, c: '#3a3a48' },
     { len: 2, w: 1, c: '#f6d2a2', shade: '#e0a970' },
@@ -420,5 +420,57 @@ export const ICONS = {
     '................',
   ]),
 } as const;
+
+/**
+ * Tool icons: simple shapes with a dark outline (the current text color, so the active tool's outline turns accent)
+ * and cheerful flat colors inside, like the old pixel sprites but cleaner. 24×24.
+ */
+const line = (body: string) =>
+  `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+
+const YELLOW = '#ffd23f', PINK = '#ff8fab', RED = '#ff5d5d', BLUE = '#5b9dff', SKY = '#cfe8ff', MINT = '#45c9a0';
+const ORANGE = '#ff9f40', WOOD = '#f6c99a', STEEL = '#c3cad6', PURPLE = '#9b7bff', WHITE = '#ffffff';
+
+const TOOL_ICONS: Partial<Record<keyof typeof PIXEL_ICONS, string>> = {
+  // a yellow pencil with a pink eraser, point down-left
+  pencil: line(`<path d="M15 5l4 4-9.5 9.5-4-4z" fill="${YELLOW}"/><path d="M15 5l2-2a1.4 1.4 0 0 1 2 0l2 2a1.4 1.4 0 0 1 0 2l-2 2z" fill="${PINK}"/>`
+    + `<path d="M13.5 6.5l4 4" /><path d="M5.5 14.5l4 4L4 21l-1-1z" fill="${WOOD}"/><path d="M3.6 18.6L3 21l2.4-.6z" fill="currentColor"/>`),
+  // a gold pen nib with a drop of blue ink
+  pen: line(`<path d="M12 3l6 7.5-3.5 9.5h-5L6 10.5z" fill="${YELLOW}"/><path d="M12 3v9"/><circle cx="12" cy="13.2" r="1.6" fill="${WHITE}"/>`
+    + `<path d="M9.5 20h5v1.5h-5z" fill="${BLUE}"/>`),
+  // a felt marker: white barrel, red cap and tip
+  marker: line(`<rect x="8" y="2.5" width="8" height="5" rx="1.5" fill="${RED}"/><rect x="8" y="7.5" width="8" height="7" fill="${WHITE}"/>`
+    + `<path d="M8.5 14.5h7l-1.5 4h-4z" fill="${STEEL}"/><path d="M10.5 18.5h3l-.8 3h-1.4z" fill="${RED}"/>`),
+  // an orange wax crayon with its paper band
+  crayon: line(`<path d="M12 2.5l3 5H9z" fill="${ORANGE}"/><rect x="9" y="7.5" width="6" height="14" rx="1" fill="${ORANGE}"/>`
+    + `<rect x="9" y="11" width="6" height="7" fill="#fff1d6"/><path d="M10.5 13.5h3M10.5 15.5h3"/>`),
+  // a pink spray can and colored mist
+  spray: line(`<rect x="4.5" y="9" width="9" height="12.5" rx="2" fill="${PINK}"/><path d="M6.5 9V6.5h5V9" fill="${STEEL}"/><path d="M11.5 7.5H14"/>`
+    + `<rect x="6.5" y="13" width="5" height="4" rx="1" fill="${WHITE}"/>`
+    + `<circle cx="17.5" cy="4.5" r="1" fill="${YELLOW}" stroke="none"/><circle cx="20.5" cy="7" r="1" fill="${BLUE}" stroke="none"/>`
+    + `<circle cx="17" cy="9" r="1" fill="${MINT}" stroke="none"/><circle cx="21" cy="11" r="1" fill="${PINK}" stroke="none"/>`),
+  // blocky pixels in two colors
+  pixel: line(`<rect x="3.5" y="3.5" width="8" height="8" rx="1" fill="${PURPLE}"/><rect x="12.5" y="3.5" width="8" height="8" rx="1" fill="${WHITE}"/>`
+    + `<rect x="3.5" y="12.5" width="8" height="8" rx="1" fill="${WHITE}"/><rect x="12.5" y="12.5" width="8" height="8" rx="1" fill="${MINT}"/>`),
+  // a pink and blue eraser on a slant
+  eraser: line(`<path d="M14.5 3.5l6 6-5.2 5.2-6-6z" fill="${PINK}"/><path d="M9.3 8.7l6 6L11 19H6.5l-3-3z" fill="${BLUE}"/><path d="M12 19h8.5"/>`),
+  // a blue paint bucket pouring a red drop
+  fill: line(`<path d="M11 3.5l7.5 7.5-6.8 6.8a2 2 0 0 1-2.8 0l-4.7-4.7a2 2 0 0 1 0-2.8z" fill="${SKY}"/><path d="M4.5 10.5h13.5l-6.3 6.3a2 2 0 0 1-2.8 0l-4.7-4.7z" fill="${BLUE}"/>`
+    + `<path d="M8 2l3 3"/><path d="M20.5 14.5c1.2 1.9 1.8 3 1.8 3.9a1.8 1.8 0 0 1-3.6 0c0-.9.6-2 1.8-3.9z" fill="${RED}"/>`),
+  // an orange lasso loop with its rope
+  lasso: line(`<ellipse cx="13" cy="9" rx="8" ry="5.5" fill="${ORANGE}"/><ellipse cx="13" cy="9" rx="4.5" ry="2.5" fill="#ffd9a8" stroke="none"/>`
+    + `<path d="M7.5 13c-1.5 1.5-2 3.5-.5 5s.5 3.5-2 3.5" stroke="#a0653a"/>`),
+  // an eyedropper with a red bulb and a drop
+  eyedropper: line(`<path d="M14 6.5l3.5-3.5a2.1 2.1 0 0 1 3 3L17 9.5z" fill="${RED}"/><path d="M12.5 5l6.5 6.5"/>`
+    + `<path d="M15.5 8.5L7 17l-3 1 1-3 8.5-8.5z" fill="${SKY}"/><path d="M5 18l2-2" stroke="${RED}" stroke-width="2.2"/>`),
+  // a blue square, a yellow circle and a pink triangle
+  shape: line(`<rect x="2.5" y="10" width="9.5" height="9.5" rx="1.5" fill="${BLUE}"/><circle cx="16.5" cy="7.5" r="5" fill="${YELLOW}"/>`
+    + `<path d="M17 13.5l4.5 7.5h-9z" fill="${PINK}"/>`),
+  // a dashed box and a white pointer
+  select: line(`<rect x="3" y="3" width="14" height="14" rx="1" fill="${SKY}" fill-opacity=".5" stroke-dasharray="3 3"/>`
+    + `<path d="M12.5 12.5l8 3-3.5 1.5-1.5 3.5z" fill="${WHITE}"/>`),
+};
+
+export const ICONS: Record<keyof typeof PIXEL_ICONS, string> = { ...PIXEL_ICONS, ...TOOL_ICONS } as Record<keyof typeof PIXEL_ICONS, string>;
 
 export type IconName = keyof typeof ICONS;

@@ -20,6 +20,9 @@ import { canvasToScreen, fitView, zoomAround, type View } from '../render/view';
 import { importImage } from './import-image';
 import { MAX_LAYERS, openLayersPanel, type LayersCtx } from './layers-panel';
 import { buildStudio, type Studio } from './studio';
+import { buildCompact, type Compact } from './compact';
+import { colorWheel } from './color-wheel';
+import { curveEditor } from './pressure-ui';
 import { buildPalette, rgbToHex } from './palette-panel';
 import { LiveStroke } from './live-stroke';
 import { openExportDialog } from './export-dialog';
@@ -47,7 +50,12 @@ export interface EditorDeps {
 }
 
 const TOOL_KEY = 'boilpaint.tool.v1';
-const LAYOUT_KEY = 'boilpaint.layout.v1'; // 'studio': sidebars with every setting; anything else: the simple layout
+const LAYOUT_KEY = 'boilpaint.layout.v1'; // 'simple' (rail + palette), 'compact' (one slim sidebar) or 'studio' (two sidebars)
+const UI_SCALE_KEY = 'boilpaint.uiscale.v1';
+const TOPBAR_KEY = 'boilpaint.topbar.v1'; // 'hidden' or anything else
+type Layout = 'simple' | 'compact' | 'studio';
+const LAYOUT_LABELS: Record<Layout, string> = { simple: 'Simple', compact: 'Sidebar', studio: 'Studio' };
+const UI_MIN = 70, UI_MAX = 150;
 const HAND_KEY = 'boilpaint.hand.v1'; // 'left': tools on the right, colors on the left
 const HOLDS: Timing['hold'][] = [1, 2, 3, 4];
 const MIN_FRAMES = 2, MAX_FRAMES = 8;
@@ -106,7 +114,14 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let leftHanded = safeStorage()?.getItem(HAND_KEY) === 'left';
   let focus = false; // everything but the canvas hidden
   let studio: Studio | null = null; // the studio sidebars, built the first time they're shown
+  let compact: Compact | null = null; // the compact sidebar, likewise
+  let layout: Layout = 'simple';
   let studioOn = false;
+  let topHidden = safeStorage()?.getItem(TOPBAR_KEY) === 'hidden';
+  let uiScale = (() => {
+    const v = Number(safeStorage()?.getItem(UI_SCALE_KEY));
+    return Number.isFinite(v) && v >= UI_MIN && v <= UI_MAX ? v : 100;
+  })();
   let fitted = true; // the view is the automatic fit (not panned or zoomed by hand), so layout changes may refit it
 
   // ---------- DOM ----------
@@ -127,15 +142,18 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   const layersBtn = iconButton('layers', 'Layers');
   const imageBtn = iconButton('image', 'Import image');
   const exportBtn = iconButton('export', 'Export');
-  const swapBtn = iconButton('swap', 'Swap sides (left-handed)');
   const paperBtn = iconButton('paper', 'Paper');
   const focusBtn = iconButton('focus', 'Hide everything but the canvas');
-  const studioBtn = iconButton('studio', 'Studio layout (sidebars with every setting)');
-  left.append(backBtn, timingBtn, paperBtn, swapBtn, studioBtn);
+  const layoutBtn = iconButton('studio', 'Layout, size of buttons, top bar');
+  left.append(backBtn, timingBtn, paperBtn, layoutBtn);
   center.append(selectBtn, undoBtn, redoBtn);
   right.append(focusBtn, layersBtn, imageBtn, exportBtn);
   top.append(left, center, right);
   const unfocusBtn = iconButton('unfocus', 'Show the tools again', 'bp-btn bp-unfocus');
+  const showTopBtn = el('button', 'bp-btn bp-showtop', '⌄');
+  showTopBtn.type = 'button';
+  showTopBtn.title = 'Show the top bar';
+  showTopBtn.setAttribute('aria-label', 'Show the top bar');
 
   const popover = new Popover(shell);
   const rail = buildRail(onRailPick);
@@ -143,7 +161,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   const palette = buildPalette(popover, () => {
     // Choosing a swatch means "I want to paint": leave non-painting tools (but not mid eyedropper pick).
     refreshSize(); // the chip's dot wears the color
-    if (studioOn) studio?.refreshColor();
+    panelsColor();
     if (live?.kind === 'pick') return;
     if (tool === 'select' && sel.active) return; // keep the selection so Recolor can use the new color
     if (tool === 'eraser' || tool === 'select' || tool === 'eyedropper') setTool(lastBrush);
@@ -182,7 +200,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   moreFrameBtn.type = 'button'; moreFrameBtn.title = 'Frame options';
   frameBar.append(playBtn, frameList, addFrameBtn, moreFrameBtn);
 
-  shell.append(stage, top, rail.root, palette.root, frameBar, bar, toast, unfocusBtn);
+  shell.append(stage, top, rail.root, palette.root, frameBar, bar, toast, unfocusBtn, showTopBtn);
+  shell.style.setProperty('--bp-ui', String(uiScale / 100));
+  shell.classList.toggle('bp-notop', topHidden);
   root.appendChild(shell);
   shell.classList.toggle('bp-lefty', leftHanded);
 
@@ -644,6 +664,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     chipDot.classList.toggle('square', key === 'pixel');
     chipBoil.textContent = key === 'eraser' ? 'Eraser' : st.boil.type === 'none' || st.boil.strength === 0 ? 'Still' : `${BOIL_LABELS[st.boil.type]} ${st.boil.strength}`;
     if (studioOn) studio?.refreshTool();
+    if (layout === 'compact') compact?.refreshTool();
   }
   sizeRange.addEventListener('input', () => {
     const key = sizeKey();
@@ -756,15 +777,6 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     toastTimer = window.setTimeout(() => toast.classList.remove('show'), 1800);
   }
   backBtn.addEventListener('click', () => { endSelection(true); deps.onBack(); });
-  swapBtn.addEventListener('click', () => {
-    popover.close();
-    leftHanded = !leftHanded;
-    shell.classList.toggle('bp-lefty', leftHanded);
-    studio?.relayout();
-    try { safeStorage()?.setItem(HAND_KEY, leftHanded ? 'left' : 'right'); } catch { /* ignore */ }
-    if (fitted) setView(fit());
-    say(leftHanded ? 'Tools on the right, colors on the left' : 'Tools on the left, colors on the right');
-  });
   function setFocus(on: boolean): void {
     if (on === focus) return;
     popover.close();
@@ -792,34 +804,122 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   };
 
   // ---------- studio layout ----------
-  function setStudio(on: boolean): void {
+  function panelsColor(): void {
+    if (studioOn) studio?.refreshColor();
+    if (layout === 'compact') compact?.refreshColor();
+  }
+  const sidebarHost = () => ({
+    tool: () => tool, lastBrush: () => lastBrush, shapeKind: () => shapeKind,
+    setTool: (t: ToolId) => { popover.close(); setTool(t); },
+    setBrushKeepTool: (b: BrushId) => { lastBrush = b; setTool(tool); },
+    setShape: (k: ShapeKind) => { shapeKind = k; setTool('shape'); },
+    settings, settingsChanged: () => { persistSettings(); overlayDirty = true; },
+    color: () => palette.color(), setColor: (c: string) => palette.setColor(c), recent: () => palette.recent(),
+    curve: curveHost, layers: layersCtx,
+    layoutChanged: () => { if (fitted) setView(fit()); },
+  });
+  const guardPanel = (e: HTMLElement) => unguard.push(guardTouches(e, () => performance.now() < tracker.penActiveUntil()));
+
+  function setLayout(next: Layout): void {
     popover.close();
-    studioOn = on;
-    if (on && !studio) {
-      studio = buildStudio({
-        tool: () => tool, lastBrush: () => lastBrush, shapeKind: () => shapeKind,
-        setTool: (t) => { popover.close(); setTool(t); },
-        setBrushKeepTool: (b) => { lastBrush = b; setTool(tool); },
-        setShape: (k) => { shapeKind = k; setTool('shape'); },
-        settings, settingsChanged: () => { persistSettings(); overlayDirty = true; },
-        color: () => palette.color(), setColor: (c) => palette.setColor(c), recent: () => palette.recent(),
-        curve: curveHost, layers: layersCtx,
-        layoutChanged: () => { if (fitted) setView(fit()); },
-      });
+    layout = next;
+    studioOn = next === 'studio';
+    if (studioOn && !studio) {
+      studio = buildStudio(sidebarHost());
       shell.append(studio.left, studio.right);
       studio.relayout();
-      unguard.push(...[studio.left, studio.right].map((e) => guardTouches(e, () => performance.now() < tracker.penActiveUntil())));
+      guardPanel(studio.left); guardPanel(studio.right);
     }
-    shell.classList.toggle('bp-studio', on);
-    studioBtn.classList.toggle('active', on);
-    studioBtn.title = on ? 'Simple layout' : 'Studio layout (sidebars with every setting)';
-    try { safeStorage()?.setItem(LAYOUT_KEY, on ? 'studio' : 'simple'); } catch { /* ignore */ }
-    if (on) { studio!.refreshTool(); studio!.refreshColor(); studio!.refreshLayers(); }
+    if (next === 'compact' && !compact) {
+      compact = buildCompact({
+        ...sidebarHost(),
+        undo, redo,
+        openLayers: (a) => {
+          if (popover.isFor(a)) { popover.close(); return; }
+          endSelection(true);
+          refreshPopLayers = openLayersPanel(a, layersCtx, railSide());
+        },
+        openWheel: (a) => {
+          if (popover.isFor(a)) { popover.close(); return; }
+          const box = el('div', 'bp-panel bp-wheel-panel');
+          box.appendChild(el('div', 'bp-panel-title', 'Any color'));
+          box.appendChild(colorWheel(palette.color(), (c) => palette.setColor(c)).root);
+          popover.open(a, box, railSide());
+        },
+        openCurve: (a) => {
+          if (popover.isFor(a)) { popover.close(); return; }
+          const box = el('div', 'bp-panel');
+          box.appendChild(el('div', 'bp-panel-title', 'Pressure curve'));
+          box.appendChild(el('p', 'bp-note', 'Left is a light touch, right is pressing hard. Up is more size / opacity. Shared by every brush.'));
+          box.appendChild(curveEditor(curveHost, () => { overlayDirty = true; }));
+          popover.open(a, box, railSide());
+        },
+      });
+      shell.appendChild(compact.root);
+      guardPanel(compact.root);
+    }
+    shell.classList.toggle('bp-studio', studioOn);
+    shell.classList.toggle('bp-compactmode', next === 'compact');
+    try { safeStorage()?.setItem(LAYOUT_KEY, next); } catch { /* ignore */ }
+    if (studioOn) { studio!.refreshTool(); studio!.refreshColor(); studio!.refreshLayers(); }
+    if (next === 'compact') { compact!.refreshTool(); compact!.refreshColor(); }
     if (fitted) setView(fit());
   }
-  studioBtn.addEventListener('click', () => {
-    setStudio(!studioOn);
-    say(studioOn ? 'Studio layout: tap the same button for the simple one' : 'Simple layout');
+
+  function setTopHidden(on: boolean): void {
+    topHidden = on;
+    shell.classList.toggle('bp-notop', on);
+    try { safeStorage()?.setItem(TOPBAR_KEY, on ? 'hidden' : 'shown'); } catch { /* ignore */ }
+    if (fitted) setView(fit());
+  }
+  showTopBtn.addEventListener('click', () => setTopHidden(false));
+
+  function setUiScale(v: number): void {
+    uiScale = Math.max(UI_MIN, Math.min(UI_MAX, Math.round(v)));
+    shell.style.setProperty('--bp-ui', String(uiScale / 100));
+    try { safeStorage()?.setItem(UI_SCALE_KEY, String(uiScale)); } catch { /* ignore */ }
+    if (fitted) setView(fit());
+  }
+
+  function setHand(left: boolean): void {
+    leftHanded = left;
+    shell.classList.toggle('bp-lefty', leftHanded);
+    studio?.relayout();
+    try { safeStorage()?.setItem(HAND_KEY, leftHanded ? 'left' : 'right'); } catch { /* ignore */ }
+    if (fitted) setView(fit());
+  }
+
+  /** Layout, how big the buttons are, the top bar and the hand you draw with: everything about the screen in one place. */
+  function layoutPanel(): HTMLElement {
+    const box = el('div', 'bp-panel bp-layout-panel');
+    box.appendChild(el('div', 'bp-panel-title', 'Layout'));
+    box.appendChild(chips<Layout>(['simple', 'compact', 'studio'], LAYOUT_LABELS, layout, (l) => { setLayout(l); popover.open(layoutBtn, layoutPanel(), 'below'); }));
+    box.appendChild(el('p', 'bp-note', layout === 'simple' ? 'Tools on one side, colors on the other. Tap a tool again for its settings.'
+      : layout === 'compact' ? 'One slim sidebar with every tool and setting, no scrolling.'
+        : 'Two big sidebars: brushes with samples, all settings, color wheel and layers. Drag their edges to resize.'));
+    const row = el('label', 'bp-row');
+    row.appendChild(el('span', 'bp-row-label', 'Button size'));
+    const r = el('input', 'bp-range');
+    r.type = 'range'; r.min = String(UI_MIN); r.max = String(UI_MAX); r.step = '5'; r.value = String(uiScale);
+    const out = el('span', 'bp-row-value', uiScale + '%');
+    // apply when the finger lifts: resizing under a moving slider would move the slider itself
+    r.addEventListener('input', () => { out.textContent = r.value + '%'; });
+    r.addEventListener('change', () => { setUiScale(+r.value); popover.open(layoutBtn, layoutPanel(), 'below'); });
+    row.append(r, out);
+    box.appendChild(row);
+    box.appendChild(el('div', 'bp-row-label bp-sub', 'Top bar'));
+    box.appendChild(chips(['shown', 'hidden'], { shown: 'Show', hidden: 'Hide' }, topHidden ? 'hidden' : 'shown', (v) => {
+      popover.close();
+      setTopHidden(v === 'hidden');
+      if (v === 'hidden') say('Top bar hidden: the small ⌄ button brings it back');
+    }));
+    box.appendChild(el('div', 'bp-row-label bp-sub', 'Drawing hand'));
+    box.appendChild(chips(['right', 'left'], { right: 'Right', left: 'Left' }, leftHanded ? 'left' : 'right', (v) => setHand(v === 'left')));
+    return box;
+  }
+  layoutBtn.addEventListener('click', () => {
+    if (popover.isFor(layoutBtn)) popover.close();
+    else popover.open(layoutBtn, layoutPanel(), 'below');
   });
 
   layersBtn.addEventListener('click', () => {
@@ -1038,7 +1138,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     }
     if (!item || (dismissPress && isTap(item))) return;
     commitProject(appendItem(p, layer.id, item));
-    if (item.kind !== 'erase') { palette.noteUsed(item.color); if (studioOn) studio?.refreshColor(); }
+    if (item.kind !== 'erase') { palette.noteUsed(item.color); panelsColor(); }
   }
 
   /** True when an item's points all sit within a few screen pixels of each other. */
@@ -1134,7 +1234,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (!getLayer(p, layerId)) return; // layer vanished while decoding
     commitProject(appendItem(p, layerId, item));
     palette.noteUsed(color);
-    if (studioOn) studio?.refreshColor();
+    panelsColor();
   }
 
   function drawOverlay(): void {
@@ -1285,7 +1385,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
 
   // Palms resting on the tools or colors press nothing (the canvas has its own palm rejection).
   const unguard = [top, rail.root, palette.root, bar, frameBar].map((e) => guardTouches(e, () => performance.now() < tracker.penActiveUntil()));
-  if (safeStorage()?.getItem(LAYOUT_KEY) === 'studio') setStudio(true);
+  {
+    const saved = safeStorage()?.getItem(LAYOUT_KEY);
+    if (saved === 'studio' || saved === 'compact') setLayout(saved);
+  }
 
   const gesture = new GestureTracker();
   gesture.onTransform = ({ dx, dy, scale, cx, cy }) => {
@@ -1358,7 +1461,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     let l = 0, r = s.width, t = 0, bottom = 0;
     if (!focus) {
       // The rail and the palette each sit on one side (which one depends on handedness).
-      for (const panel of [rail.root, palette.root, ...(studio ? [studio.left, studio.right] : [])]) {
+      for (const panel of [rail.root, palette.root, ...(studio ? [studio.left, studio.right] : []), ...(compact ? [compact.root] : [])]) {
         const b = panel.getBoundingClientRect();
         if (b.width === 0) continue;
         if ((b.left + b.right) / 2 - s.left < s.width / 2) l = Math.max(l, b.right - s.left);
@@ -1369,8 +1472,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       if (fb.height > 0) bottom = Math.max(0, s.bottom - fb.top);
     }
     // In the studio layout the frame strip sits under the canvas area, between the sidebars.
-    frameBar.style.left = studioOn && !focus ? `${(l + r) / 2}px` : '';
-    frameBar.style.maxWidth = studioOn && !focus ? `${Math.max(160, r - l - 24)}px` : '';
+    const sided = layout !== 'simple' && !focus;
+    const z = uiScale / 100; // the strip is zoomed with the buttons, so its own lengths count in zoomed px
+    frameBar.style.left = sided ? `${(l + r) / 2 / z}px` : '';
+    frameBar.style.maxWidth = sided ? `${Math.max(160, r - l - 24) / z}px` : '';
     const w = Math.max(100, r - l), h = Math.max(100, s.height - t - bottom);
     const v = fitView(p.width, p.height, w * dpr, h * dpr, 24 * dpr);
     return { ...v, tx: v.tx + l * dpr, ty: v.ty + t * dpr };

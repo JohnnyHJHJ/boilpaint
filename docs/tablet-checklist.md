@@ -57,6 +57,15 @@ The app lives at https://johnnyhjhj.github.io/boilpaint/
 - [ ] **Colors:** drag on the wheel's ring and square. Switch color sets with ‹ › or the name. The little swatch behind the current one goes back to the color before.
 - [ ] **Onion skin while drawing:** on frame 2 of an animation, draw. The red onion skin of frame 1 stays visible the whole time.
 
+## 4e. Layout menu, icons, compact sidebar
+- [ ] The tool icons are simple and colorful, and easy to tell apart.
+- [ ] **Studio:** with the Pen, Shapes and the Basics color set, both sidebars show everything with no scrolling (only a long layer list scrolls inside itself).
+- [ ] Tap the **Layout** button (top left). Switch between **Simple**, **Sidebar** and **Studio**.
+- [ ] **Sidebar:** every tool, the brush settings, pen pressure, colors, undo/redo and layers fit without scrolling. **Curve** and the big color swatch open popovers.
+- [ ] **Button size:** move the slider to 130% and to 80%. Everything around the canvas grows or shrinks; the canvas refits.
+- [ ] **Top bar: Hide.** It disappears and a small ⌄ tab at the top brings it back.
+- [ ] **Drawing hand: Left** moves the panels to the other side.
+
 ## 5. Updates
 When I improve the app, you get the new version like this:
 - [ ] Close the app fully (swipe it away from recent apps) and reopen it while online. It updates in the background; the new version shows on the next open, so close it fully and reopen it once more to see the change.

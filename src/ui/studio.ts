@@ -51,8 +51,8 @@ export interface Studio {
 export const STUDIO_KEY = 'boilpaint.studio.v1';
 const MIN_W = 200, MAX_W = 440;
 
-interface Saved { left: number; right: number; leftFolded: boolean; rightFolded: boolean; closed: string[]; listH: number }
-const DEFAULTS: Saved = { left: 300, right: 270, leftFolded: false, rightFolded: false, closed: [], listH: 200 };
+interface Saved { left: number; right: number; leftFolded: boolean; rightFolded: boolean; closed: string[] }
+const DEFAULTS: Saved = { left: 290, right: 260, leftFolded: false, rightFolded: false, closed: [] };
 
 function load(): Saved {
   try {
@@ -63,7 +63,6 @@ function load(): Saved {
       left: w(s.left, DEFAULTS.left), right: w(s.right, DEFAULTS.right),
       leftFolded: s.leftFolded === true, rightFolded: s.rightFolded === true,
       closed: Array.isArray(s.closed) ? s.closed.filter((x): x is string => typeof x === 'string') : [],
-      listH: typeof s.listH === 'number' && Number.isFinite(s.listH) ? Math.min(600, Math.max(80, s.listH)) : DEFAULTS.listH,
     };
   } catch {
     return { ...DEFAULTS };
@@ -169,12 +168,8 @@ export function buildStudio(host: StudioHost): Studio {
   }
   const panels = el('div', 'bp-side-panels');
   const listBox = el('div', 'bp-sub-list');
-  const listWrap = el('div', 'bp-sub-wrap');
-  const splitter = el('div', 'bp-sub-split');
-  splitter.title = 'Drag to resize';
-  listWrap.append(listBox, splitter);
   const listTitle = el('span');
-  const subSec = section('sub', 'Brushes', listWrap);
+  const subSec = section('sub', 'Brushes', listBox);
   subSec.querySelector('.bp-sec-title')!.replaceChildren(listTitle);
   const propBox = el('div', 'bp-prop');
   const propTitle = el('span');
@@ -184,24 +179,6 @@ export function buildStudio(host: StudioHost): Studio {
   const leftInner = el('div', 'bp-side-split');
   leftInner.append(toolCol, panels);
   L.body.appendChild(leftInner);
-
-  // the brush list's height is dragged at its bottom edge
-  listBox.style.maxHeight = saved.listH + 'px';
-  splitter.style.touchAction = 'none';
-  let listDrag: { y: number; h: number } | null = null;
-  splitter.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    listDrag = { y: e.clientY, h: listBox.getBoundingClientRect().height };
-    try { splitter.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-  });
-  splitter.addEventListener('pointermove', (e) => {
-    if (!listDrag) return;
-    saved.listH = Math.round(Math.min(600, Math.max(80, listDrag.h + e.clientY - listDrag.y)));
-    listBox.style.maxHeight = saved.listH + 'px';
-  });
-  const endList = () => { if (listDrag) { listDrag = null; persist(); } };
-  splitter.addEventListener('pointerup', endList);
-  splitter.addEventListener('pointercancel', endList);
 
   /** Which brush the settings belong to: the eraser, the brush in use, or the brush that fills and shapes borrow. */
   const settingsKey = (): SettingsKey | null => {
@@ -231,7 +208,7 @@ export function buildStudio(host: StudioHost): Studio {
       row.type = 'button';
       row.dataset.brush = br;
       row.classList.toggle('on', br === b && (keepTool || isBrush(t)));
-      const pv = preview(br, host.settings[br], host.color(), host.curve.curve, 190, 38);
+      const pv = preview(br, host.settings[br], host.color(), host.curve.curve, 120, 30);
       row.append(pv, el('span', 'bp-sub-name', BRUSH_LABELS[br]));
       row.addEventListener('click', () => (keepTool ? host.setBrushKeepTool(br) : host.setTool(br)));
       return row;
@@ -324,15 +301,17 @@ export function buildStudio(host: StudioHost): Studio {
       recentGrid.appendChild(b);
     }
   };
+  const setsBox = el('div', 'bp-setsbox');
+  setsBox.append(sets.root, el('div', 'bp-side-label', 'Recent'), recentGrid);
   const layers = buildLayersPanel(host.layers);
   layers.box.querySelector('.bp-panel-title')?.remove();
   layers.box.classList.add('bp-nested');
   R.body.append(
-    section('wheel', 'Color', wheel.root),
-    section('sets', 'Color sets', sets.root),
-    section('recent', 'Recent', recentGrid),
+    section('wheel', 'Color wheel', wheel.root),
+    section('sets', 'Colors', setsBox),
     section('layers', 'Layers', layers.box),
   );
+  R.body.lastElementChild!.classList.add('bp-sec-fill'); // layers take the room left; their list scrolls inside
 
   let lastColor = host.color();
   function refreshColor(): void {
