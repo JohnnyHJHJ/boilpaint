@@ -20,7 +20,15 @@ export type DrawItem = Exclude<Item, EraseItem>;
  */
 export interface DrawingLayer { kind: 'drawing'; id: string; name: string; visible: boolean; opacity: number; items: Item[]; frames?: Item[][] }
 export interface ImageLayer { kind: 'image'; id: string; name: string; visible: boolean; opacity: number; asset: string; w: number; h: number; transform: Mat2D; boil: BoilSetting; posterize: number /* 0 = off, else 2..32 */ }
-export type Layer = DrawingLayer | ImageLayer;
+/**
+ * An imported video: one picture asset per animation frame (`frames` always has the animation's frame count; short
+ * clips repeat their last frame). `asset` is frames[0] in storage and the current frame's id in an atFrame view, so
+ * the renderer can treat it like an image layer.
+ */
+export interface VideoLayer { kind: 'video'; id: string; name: string; visible: boolean; opacity: number; asset: string; frames: string[]; w: number; h: number; transform: Mat2D; boil: BoilSetting; posterize: number }
+/** Layers that show a picture asset (images, and video in a frame view). */
+export type PictureLayer = ImageLayer | VideoLayer;
+export type Layer = DrawingLayer | ImageLayer | VideoLayer;
 /** Drawings per second; each divides 24 so every drawing holds a whole number of video frames. */
 export type AnimFps = 2 | 3 | 4 | 6 | 8 | 12 | 24;
 /** Frame-by-frame animation settings. Absent = a single still drawing. */
@@ -28,6 +36,9 @@ export interface Anim { count: number; fps: AnimFps; onion: boolean }
 export type PaperType = 'sketch' | 'watercolor' | 'canvas' | 'kraft' | 'newsprint' | 'rice';
 /** A paper texture over the whole drawing. strength 0..100; `moves`: it shifts each boil frame, like re-shot paper. */
 export interface Paper { type: PaperType; strength: number; moves: boolean }
-export interface Project { id: string; name: string; width: number; height: number; background: string; timing: Timing; layers: Layer[]; activeLayerId: string; createdAt: number; updatedAt: number; anim?: Anim; paper?: Paper }
+/** Print & scan: each animation frame looks printed, drawn on and rescanned. strength 0..100; `edge`: show the sheet's edge. */
+export interface Scan { strength: number; edge: boolean }
+export interface Project { id: string; name: string; width: number; height: number; background: string; timing: Timing; layers: Layer[]; activeLayerId: string; createdAt: number; updatedAt: number; anim?: Anim; paper?: Paper; scan?: Scan }
 export const IDENTITY: Mat2D = [1, 0, 0, 1, 0, 0];
 export const VIDEO_FPS = 24;
+export const isPicture = (l: Layer): l is PictureLayer => l.kind === 'image' || l.kind === 'video';

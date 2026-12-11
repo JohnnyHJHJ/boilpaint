@@ -1,7 +1,7 @@
 import { apply, invert, itemBounds } from '../model/geometry';
 import { splitRuns, type Run } from '../model/runs';
-import type { BoilSetting, BoilType, ImageLayer, Layer, Mat2D, Project } from '../model/types';
-import type { Item } from '../model/types';
+import type { BoilSetting, BoilType, Layer, PictureLayer, Mat2D, Project } from '../model/types';
+import { isPicture, type Item } from '../model/types';
 import { planBake } from './bake';
 import { drawItem, type AssetCache } from './brushes';
 import {
@@ -12,6 +12,10 @@ import { RunRaster, runCacheKey, type Box } from './raster';
 import { BOIL, BOIL_TYPES, FULLSCREEN_VS, LAYER_FS, MAX_STRENGTH, QUAD_FS, QUAD_VS, boilFragment, effectPad } from './shaders';
 import type { View } from './view';
 import { PAPER_TILE, paperOffset, paperScale, paperTile } from './paper';
+import { scanGrainOffset, scanOn, sheetPose, sheetSeed } from '../model/scan';
+
+/** Grain strength Print & scan uses when the drawing's paper is Plain. */
+const SCAN_PLAIN_GRAIN = 35;
 import type { PaperType } from '../model/types';
 
 const BOIL_UNIFORMS = ['uTex', 'uInv', 'uSrcSize', 'uPost', 'uSeed', 'uStrength', 'uPhase', 'uOpacity'];
@@ -54,7 +58,7 @@ export function runBounds(run: Run, w: number, h: number): Box | null {
   return clampBox(x0 - pad, y0 - pad, x1 + pad, y1 + pad, w, h);
 }
 
-function imageBounds(l: ImageLayer, w: number, h: number): Box | null {
+function imageBounds(l: PictureLayer, w: number, h: number): Box | null {
   const pts = [apply(l.transform, 0, 0), apply(l.transform, l.w, 0), apply(l.transform, 0, l.h), apply(l.transform, l.w, l.h)];
   const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
   const pad = effectPad(l.boil);
@@ -113,6 +117,7 @@ export class Compositor {
   private project: Project | null = null;
   private layers = new Map<string, LayerState>();
   private images = new Map<string, WebGLTexture>(); // asset id -> texture
+  private shownFrame = new Map<string, string>(); // video layer id -> asset id of the last frame it showed
   private slots: Slot[] = [];
   private flipbook = false;
   private layerTarget: Target | null = null;
@@ -128,7 +133,7 @@ export class Compositor {
     const gl = (this.gl = getGL(canvas));
     for (const t of BOIL_TYPES) this.boilProgs.set(t, createProgram(gl, FULLSCREEN_VS, boilFragment(t), BOIL_UNIFORMS));
     this.layerProg = createProgram(gl, FULLSCREEN_VS, LAYER_FS, ['uTex', 'uOpacity']);
-    this.quadProg = createProgram(gl, QUAD_VS, QUAD_FS, ['uTex', 'uCanvasSize', 'uToClip', 'uPaper', 'uPaperK', 'uPaperOff', 'uPaperSize']);
+    this.quadProg = createProgram(gl, QUAD_VS, QUAD_FS, ['uTex', 'uCanvasSize', 'uToClip', 'uPaper', 'uPaperK', 'uPaperOff', 'uPaperSize', 'uScanK', 'uSheet', 'uSheetOn', 'uEdge', 'uBed']);
     this.vao = gl.createVertexArray()!;
   }
 
@@ -156,11 +161,17 @@ export class Compositor {
     const animated = new Map<string, number>(); // animated layer id -> frame count
     for (const layer of p.layers) {
       if (!layer.visible) continue; // hidden layers hold no rasters or textures; showing one rebuilds it
-      if (layer.kind === 'image') {
+      if (isPicture(layer)) {
         liveAssets.add(layer.asset);
         if (!this.images.has(layer.asset)) {
           const bmp = assets.get(layer.asset);
           if (bmp) { const tex = createImageTexture(gl); uploadBitmap(gl, tex, bmp); this.images.set(layer.asset, tex); }
+        }
+        if (layer.kind === 'video') {
+          // A video frame still decoding: keep showing the last frame this layer had instead of a blank flash.
+          const prev = this.shownFrame.get(layer.id);
+          if (this.images.has(layer.asset)) this.shownFrame.set(layer.id, layer.asset);
+          else if (prev && this.images.has(prev)) liveAssets.add(prev);
         }
         continue;
       }
@@ -200,8 +211,12 @@ export class Compositor {
     this.project = null;
   }
 
-  /** Render boil frame `boilFrame`. view = null draws the full canvas 1:1 (export); otherwise the artboard is drawn through the view. */
-  render(boilFrame: number, view: View | null): void {
+  /**
+   * Render boil frame `boilFrame`. view = null draws the full canvas 1:1 (export); otherwise the artboard is drawn
+   * through the view. `cel` is the animation frame shown (Print & scan picks each frame's sheet from it); `sheet`
+   * shifts and tilts that sheet (playback and export only, so drawing always lines up with the pen).
+   */
+  render(boilFrame: number, view: View | null, opts: { cel?: number; sheet?: boolean } = {}): void {
     const p = this.project;
     if (!p || this.disposed) return;
     const gl = this.gl;
@@ -243,19 +258,35 @@ export class Compositor {
     gl.useProgram(q.prog);
     gl.uniform1i(q.u.uTex, 0);
     gl.uniform2f(q.u.uCanvasSize, p.width, p.height);
-    // Paper is laid over the artboard here, after compositing: the eyedropper (readPixel) still sees the true colors.
-    const paper = p.paper && p.paper.strength > 0 ? this.paperTexture(p.paper.type) : null;
-    gl.uniform1f(q.u.uPaperK, paper ? Math.min(100, p.paper!.strength) / 100 : 0);
+    // Paper and Print & scan are laid over the artboard here, after compositing: the eyedropper (readPixel) still sees
+    // the true colors. Print & scan on Plain paper still gets a light Sketch grain.
+    const scan = scanOn(p) ? p.scan! : null;
+    const seed = sheetSeed(opts.cel ?? 0, fi, p.anim?.count ?? 1);
+    const paperOn = !!p.paper && p.paper.strength > 0;
+    const paper = paperOn ? this.paperTexture(p.paper!.type) : scan ? this.paperTexture('sketch') : null;
+    gl.uniform1f(q.u.uPaperK, paper ? (paperOn ? Math.min(100, p.paper!.strength) : SCAN_PLAIN_GRAIN) / 100 : 0);
+    gl.uniform1f(q.u.uScanK, scan ? Math.min(100, scan.strength) / 100 : 0);
+    const sheetOn = !!scan && !!opts.sheet;
+    gl.uniform1f(q.u.uSheetOn, sheetOn ? 1 : 0);
+    if (scan) {
+      const pose = sheetOn ? sheetPose(seed, scan.strength, p.width, p.height) : { dx: 0, dy: 0, rot: 0 };
+      gl.uniform4f(q.u.uSheet, Math.cos(pose.rot), Math.sin(pose.rot), pose.dx, pose.dy);
+      gl.uniform1f(q.u.uEdge, scan.edge ? 0.004 * Math.max(p.width, p.height) : 0);
+      const bg = cssColorPremultiplied(p.background);
+      gl.uniform3f(q.u.uBed, bg[0] * 0.88, bg[1] * 0.88, bg[2] * 0.88);
+    }
     if (paper) {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, paper);
       gl.uniform1i(q.u.uPaper, 1);
-      const [ox, oy] = paperOffset(fi, p.paper!.moves);
+      const [ox, oy] = scan ? scanGrainOffset(seed) : paperOffset(fi, p.paper!.moves);
       const k = paperScale(p.width, p.height);
       gl.uniform2f(q.u.uPaperOff, ox * k, oy * k);
       gl.uniform1f(q.u.uPaperSize, PAPER_TILE * k);
       gl.activeTexture(gl.TEXTURE0);
     }
+    // Making the paper texture (first use of a kind) binds it on unit 0: put the artboard back.
+    gl.bindTexture(gl.TEXTURE_2D, slot.target.tex);
     gl.uniformMatrix3fv(q.u.uToClip, false, toClip);
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -554,8 +585,8 @@ export class Compositor {
   private drawLayer(layer: Layer, fi: number, frames: number, comp: Target): void {
     const gl = this.gl;
     const p = this.project!;
-    if (layer.kind === 'image') {
-      const tex = this.images.get(layer.asset);
+    if (isPicture(layer)) {
+      const tex = this.images.get(layer.asset) ?? (layer.kind === 'video' ? this.images.get(this.shownFrame.get(layer.id) ?? '') : undefined);
       const b = imageBounds(layer, p.width, p.height);
       if (!tex || !b) return;
       this.scissor(b);

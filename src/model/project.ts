@@ -71,6 +71,7 @@ export function duplicateLayer(p: Project, id: string): Project {
   const idx = p.layers.findIndex((l) => l.id === id);
   if (idx < 0) return p;
   const src = p.layers[idx];
+  if (src.kind === 'video') return p; // one video per drawing
   const copy: Layer = { ...src, id: newId(), name: `${src.name} copy` };
   const layers = [...p.layers.slice(0, idx + 1), copy, ...p.layers.slice(idx + 1)];
   return touch({ ...p, layers, activeLayerId: copy.id });

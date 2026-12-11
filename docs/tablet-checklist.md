@@ -66,6 +66,16 @@ The app lives at https://johnnyhjhj.github.io/boilpaint/
 - [ ] **Top bar: Hide.** It disappears and a small ⌄ tab at the top brings it back.
 - [ ] **Drawing hand: Left** moves the panels to the other side.
 
+## 4f. Video and Print & scan
+- [ ] **New drawing from a video:** on the drawings list, tap **Open file** and pick a portrait phone clip. A tall drawing opens with the **Import video** window. The preview is upright.
+- [ ] **Trim and frame rate:** move Start and End, and tap different frame rates. The frame count and size update. At 24 fps on a long clip it says "Up to 240 frames at this frame rate".
+- [ ] **Import:** the progress bar fills, then the frames show under a drawing layer. Flip through frames and press play: the footage changes with each frame, without stutters.
+- [ ] **Cancel** during an import adds nothing. **Undo** right after an import removes the video.
+- [ ] **Into an existing animation:** use the picture button in the top bar to import a clip at a different frame rate. The window warns that the timing will change.
+- [ ] **Print & scan:** in the Paper menu, turn **Print & scan** on. While drawing, lines land exactly under the pen. Press play: each frame shifts and tilts a little, footage and lines together. Try Strength and Sheet edge.
+- [ ] **Export** an MP4 and a GIF of a video drawing with Print & scan on. Both show the footage, your lines and the shifting sheets.
+- [ ] **Storage:** import a clip, undo it, then go back to the drawings list and reopen the drawing. It opens quickly and still works.
+
 ## 5. Updates
 When I improve the app, you get the new version like this:
 - [ ] Close the app fully (swipe it away from recent apps) and reopen it while online. It updates in the background; the new version shows on the next open, so close it fully and reopen it once more to see the change.

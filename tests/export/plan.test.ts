@@ -48,3 +48,13 @@ test('frameCacheSize keeps every boil frame while they fit 128 MB, else 2', asyn
   expect(frameCacheSize(2, 4096, 4096)).toBe(2);
   expect(frameCacheSize(3, 4096, 2048)).toBe(3); // 3 x 32 MB = 96 MB fits
 });
+
+test('exportLoopFrames is one pass for a long animation, whole loops for a short one', async () => {
+  const { exportLoopFrames, projectLoopFrames } = await import('../../src/model/anim');
+  const base = { ...proj(100, 100), timing: { hold: 3 as const, frames: 7 } };
+  const long = { ...base, anim: { count: 240, fps: 8 as const, onion: true } };
+  expect(exportLoopFrames(long)).toBe(720);
+  expect(planExport(long, 1).frames).toBe(720);
+  const short = { ...base, anim: { count: 2, fps: 8 as const, onion: true } };
+  expect(exportLoopFrames(short)).toBe(projectLoopFrames(short));
+});

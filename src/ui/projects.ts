@@ -1,4 +1,6 @@
-import { CANVAS_PRESETS, clampCanvasSize } from '../model/presets';
+import { CANVAS_PRESETS, clampCanvasSize, closestPreset } from '../model/presets';
+import { probeVideo } from '../media/video-decode';
+import { isVideoFile } from '../model/video-sampling';
 import { createProject, newId } from '../model/project';
 import type { Project } from '../model/types';
 import { deleteProject, getAssets, listProjects, loadProject, putAsset, saveProject, type ProjectMeta } from '../storage/db';
@@ -9,7 +11,7 @@ import { el } from './tools';
 export interface ProjectsDeps {
   onOpen(id: string): void;
   /** A new project to open (saved already when storage works; `assets` only when it does not). */
-  onCreated(p: Project, assets?: Map<string, Blob>): void;
+  onCreated(p: Project, assets?: Map<string, Blob>, video?: Blob): void;
   /** False when IndexedDB is unavailable: drawings are kept in memory only. */
   storageOk: boolean;
 }
@@ -179,7 +181,7 @@ export function openProjectsScreen(root: HTMLElement, deps: ProjectsDeps): { clo
   const fileInput = el('input');
   fileInput.type = 'file';
   // Drive and chat apps often label .boil files as octet-stream; listing it keeps them pickable. The contents are checked on open.
-  fileInput.accept = '.boil,application/zip,application/octet-stream';
+  fileInput.accept = '.boil,application/zip,application/octet-stream,video/*';
   fileInput.hidden = true;
   head.append(openBtn, fileInput);
   const grid = el('div', 'bp-pgrid');
@@ -204,7 +206,17 @@ export function openProjectsScreen(root: HTMLElement, deps: ProjectsDeps): { clo
     try { await fn(); } catch (e) { console.error(e); say(fail); }
   };
 
+  /** A video starts a new drawing shaped like the clip; the editor then opens the import window for it. */
+  async function newFromVideo(f: File): Promise<void> {
+    let w = 1920, h = 1080;
+    try { const info = await probeVideo(f); if (info.width && info.height) { w = info.width; h = info.height; } } catch (e) { console.warn(e); }
+    const preset = closestPreset(w, h);
+    const name = f.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Video drawing';
+    deps.onCreated(createProject({ name, width: preset.w, height: preset.h, background: '#ffffff' }), undefined, f);
+  }
+
   async function importFile(f: File): Promise<void> {
+    if (isVideoFile(f)) { await newFromVideo(f); return; }
     try {
       const { project, assets } = await openBoilFile(f);
       const now = Date.now();

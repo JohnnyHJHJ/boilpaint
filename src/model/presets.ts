@@ -8,6 +8,12 @@ export const CANVAS_PRESETS: { label: string; w: number; h: number }[] = [
 
 const clamp = (v: number) => Math.min(4096, Math.max(16, Math.round(v)));
 
+/** The canvas preset whose shape is closest to w x h (for a new drawing made from a video). */
+export function closestPreset(w: number, h: number): { label: string; w: number; h: number } {
+  const r = Math.log(w / h);
+  return CANVAS_PRESETS.reduce((best, p) => (Math.abs(Math.log(p.w / p.h) - r) < Math.abs(Math.log(best.w / best.h) - r) ? p : best));
+}
+
 export function clampCanvasSize(w: number, h: number): [number, number] {
   return [clamp(w), clamp(h)];
 }

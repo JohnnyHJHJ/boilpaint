@@ -77,6 +77,21 @@ export async function putAsset(projectId: string, assetId: string, blob: Blob): 
   await db.put('assets', blob, `${projectId}/${assetId}`);
 }
 
+/** Deletes this project's assets that are not in `keep` (frames of undone or replaced imports). Returns how many. */
+export async function deleteAssetsExcept(projectId: string, keep: Set<string>): Promise<number> {
+  const db = await openDb();
+  const tx = db.transaction('assets', 'readwrite');
+  const keys = await tx.store.getAllKeys(assetRange(projectId));
+  let n = 0;
+  for (const k of keys) {
+    if (keep.has(String(k).slice(projectId.length + 1))) continue;
+    void tx.store.delete(k);
+    n++;
+  }
+  await tx.done;
+  return n;
+}
+
 export async function getAssets(projectId: string): Promise<Map<string, Blob>> {
   const db = await openDb();
   const range = assetRange(projectId);

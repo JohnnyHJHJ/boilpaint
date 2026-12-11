@@ -1,6 +1,7 @@
 import { BufferTarget, CanvasSource, Mp4OutputFormat, Output, Quality, canEncodeVideo } from 'mediabunny';
 import { evenSize } from '../model/presets';
-import { animFrameAt, animOf, atFrame, frameCount, projectLoopFrames } from '../model/anim';
+import { animFrameAt, animOf, atFrame, exportLoopFrames, frameCount } from '../model/anim';
+import { videoAssetsAt } from '../model/video';
 import { boilFrameAt, roundExportLength } from '../model/timing';
 import { VIDEO_FPS, type Project } from '../model/types';
 import type { AssetCache } from '../render/brushes';
@@ -29,7 +30,7 @@ export interface ExportPlan { frames: number; seconds: number; width: number; he
 
 /** What an export of `seconds` will be: whole loops, even-sized frames, a bitrate for the size. Pure. */
 export function planExport(p: Project, seconds: number): ExportPlan {
-  const { frames, seconds: s } = roundExportLength(seconds, projectLoopFrames(p));
+  const { frames, seconds: s } = roundExportLength(seconds, exportLoopFrames(p));
   const [width, height] = evenSize(p.width, p.height);
   const quality = Math.min(12e6, Math.max(2e6, width * height * VIDEO_FPS * 0.12));
   // The whole file sits in memory (BufferTarget, then the Blob): long videos get softer instead of crashing the tab.
@@ -93,6 +94,7 @@ export async function exportMp4(p: Project, assets: AssetCache, seconds: number,
   let output: Output | null = null;
   let started = false;
   try {
+    await assets.ensure?.(videoAssetsAt(p, 0));
     const ex = exportCompositor(p, assets);
     comp = ex.comp;
     const frameCanvas = new OffscreenCanvas(plan.width, plan.height);
@@ -115,8 +117,8 @@ export async function exportMp4(p: Project, assets: AssetCache, seconds: number,
       let bmp = bitmaps.get(key);
       if (bmp) { bitmaps.delete(key); bitmaps.set(key, bmp); }
       else {
-        if (cel !== shownCel) { comp.setProject(atFrame(p, cel), assets); shownCel = cel; }
-        comp.render(bf, null);
+        if (cel !== shownCel) { await assets.ensure?.(videoAssetsAt(p, cel)); comp.setProject(atFrame(p, cel), assets); shownCel = cel; }
+        comp.render(bf, null, { cel, sheet: true });
         if (comp.isLost()) throw new ContextLostError();
         bmp = ex.gl.transferToImageBitmap();
         bitmaps.set(key, bmp);
@@ -153,10 +155,11 @@ export async function exportMp4(p: Project, assets: AssetCache, seconds: number,
 
 /** One boil frame (of animation frame `cel`) of the project at full size as a PNG. */
 export async function exportPng(p: Project, assets: AssetCache, boilFrame = 0, cel = 0): Promise<Blob> {
+  await assets.ensure?.(videoAssetsAt(p, cel));
   const { gl, comp } = exportCompositor(p, assets);
   try {
     if (cel) comp.setProject(atFrame(p, cel), assets);
-    comp.render(boilFrame, null);
+    comp.render(boilFrame, null, { cel, sheet: true });
     if (comp.isLost()) throw new ContextLostError();
     const bmp = gl.transferToImageBitmap();
     const out = new OffscreenCanvas(p.width, p.height);

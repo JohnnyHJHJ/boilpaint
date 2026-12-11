@@ -1,5 +1,6 @@
 import { GIFEncoder, applyPalette, quantize } from 'gifenc';
-import { animFrameAt, animOf, atFrame, frameCount, projectLoopFrames } from '../model/anim';
+import { animFrameAt, animOf, atFrame, exportLoopFrames, frameCount } from '../model/anim';
+import { videoAssetsAt } from '../model/video';
 import { boilFrameAt } from '../model/timing';
 import { VIDEO_FPS, type Project } from '../model/types';
 import type { AssetCache } from '../render/brushes';
@@ -27,7 +28,7 @@ export interface GifImage { cel: number; boil: number; delay: number /* 1/100 s 
  * share of the loop in whole hundredths. Rounding is spread so the loop keeps its true length (on 3s ≈ 12, 13, 12 …). Pure.
  */
 export function gifImages(p: Project): GifImage[] {
-  const loop = projectLoopFrames(p);
+  const loop = exportLoopFrames(p);
   const anim = animOf(p), cels = frameCount(p);
   const out: GifImage[] = [];
   let start = 0;
@@ -54,6 +55,7 @@ export async function exportGif(p: Project, assets: AssetCache, onProgress: (f: 
   if (images.length > GIF_MAX_IMAGES) throw new Error('GIF too long');
   const [w, h] = gifSize(p.width, p.height);
   const frames = Math.max(1, Math.floor(p.timing.frames));
+  await assets.ensure?.(videoAssetsAt(p, 0));
   const { gl, comp } = exportCompositor(p, assets);
   const out = new OffscreenCanvas(w, h);
   const ctx = out.getContext('2d', { willReadFrequently: true, alpha: false })!;
@@ -61,12 +63,12 @@ export async function exportGif(p: Project, assets: AssetCache, onProgress: (f: 
   const cache = new Map<number, Uint8ClampedArray>(); // cel × boil -> pixels, least recently used first
   const keep = Math.max(2, Math.floor(KEEP_BYTES / (w * h * 4)));
   let shownCel = 0;
-  const pixelsOf = (cel: number, boil: number): Uint8ClampedArray => {
+  const pixelsOf = async (cel: number, boil: number): Promise<Uint8ClampedArray> => {
     const key = cel * frames + boil;
     const hit = cache.get(key);
     if (hit) { cache.delete(key); cache.set(key, hit); return hit; }
-    if (cel !== shownCel) { comp.setProject(atFrame(p, cel), assets); shownCel = cel; }
-    comp.render(boil, null);
+    if (cel !== shownCel) { await assets.ensure?.(videoAssetsAt(p, cel)); comp.setProject(atFrame(p, cel), assets); shownCel = cel; }
+    comp.render(boil, null, { cel, sheet: true });
     if (comp.isLost()) throw new ContextLostError();
     const bmp = gl.transferToImageBitmap();
     ctx.fillStyle = p.background;
@@ -85,7 +87,7 @@ export async function exportGif(p: Project, assets: AssetCache, onProgress: (f: 
     const sample = new Uint8Array(Math.ceil((w * h) / per) * 4 * picks.length);
     let n = 0;
     for (const i of picks) {
-      const px = pixelsOf(images[i].cel, images[i].boil);
+      const px = await pixelsOf(images[i].cel, images[i].boil);
       for (let k = 0; k < w * h; k += per) { const o = k * 4; sample[n++] = px[o]; sample[n++] = px[o + 1]; sample[n++] = px[o + 2]; sample[n++] = 255; }
       if (signal.aborted) throw abortError();
       await nextTask();
@@ -97,7 +99,7 @@ export async function exportGif(p: Project, assets: AssetCache, onProgress: (f: 
     for (let i = 0; i < images.length; i++) {
       if (signal.aborted) throw abortError();
       const im = images[i];
-      const index = applyPalette(pixelsOf(im.cel, im.boil), palette, 'rgb565');
+      const index = applyPalette(await pixelsOf(im.cel, im.boil), palette, 'rgb565');
       enc.writeFrame(index, w, h, { palette: i === 0 ? palette : undefined, delay: im.delay * 10, repeat: 0 });
       onProgress(0.1 + ((i + 1) / images.length) * 0.9);
       await nextTask();

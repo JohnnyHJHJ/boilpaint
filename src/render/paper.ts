@@ -14,7 +14,7 @@ export const PAPER_LABELS: Record<PaperType | 'none', string> = {
 const N = PAPER_TILE;
 
 /** Small seeded random (the same paper every time). */
-function rng(seed: number): () => number {
+export function rng(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
     s = (s + 0x6d2b79f5) >>> 0;

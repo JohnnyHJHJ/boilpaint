@@ -1,10 +1,12 @@
 import { layerHasContent } from './model/anim';
 import './ui/style.css';
 import type { Project } from './model/types';
-import { Autosaver, getAssets, loadProject, openDb, putAsset, requestPersistence, saveProject } from './storage/db';
+import { Autosaver, deleteAssetsExcept, getAssets, loadProject, openDb, putAsset, requestPersistence, saveProject } from './storage/db';
 import { saveBoilFile } from './storage/file';
 import { idleThumbDue, makeThumb } from './storage/thumb';
 import { decodeBitmap } from './render/assets';
+import { assetsToDecode, referencedAssets } from './model/assets';
+import { FrameWindow } from './render/frame-window';
 import { openEditor, type EditorAssets, type EditorDeps } from './ui/editor';
 import { button, fileName, modal, openProjectsScreen } from './ui/projects';
 import { saveOrShare } from './ui/share';
@@ -42,7 +44,7 @@ function showProjects(): void {
   screen = openProjectsScreen(app, {
     storageOk,
     onOpen: (id) => void guarded(() => openProject(id)),
-    onCreated: (p, assets) => void guarded(() => openNew(p, assets)),
+    onCreated: (p, assets, video) => void guarded(() => openNew(p, assets, video)),
   });
 }
 
@@ -52,9 +54,12 @@ async function guarded(fn: () => Promise<void>): Promise<void> {
   try { await fn(); } catch (e) { console.error(e); } finally { opening = false; }
 }
 
-async function decodeAll(blobs: Map<string, Blob>): Promise<Map<string, ImageBitmap>> {
+/** Decodes the pictures the drawing uses up front, except video frames, which load on demand (see FrameWindow). */
+async function decodeAll(blobs: Map<string, Blob>, p: Project): Promise<Map<string, ImageBitmap>> {
   const bitmaps = new Map<string, ImageBitmap>();
+  const wanted = assetsToDecode(p, blobs.keys());
   for (const [aid, blob] of blobs) {
+    if (!wanted.has(aid)) continue;
     try { bitmaps.set(aid, await decodeBitmap(blob)); } catch (e) { console.error('asset decode failed', aid, e); }
   }
   return bitmaps;
@@ -63,12 +68,18 @@ async function decodeAll(blobs: Map<string, Blob>): Promise<Map<string, ImageBit
 async function openProject(id: string): Promise<void> {
   const [p, blobs] = await Promise.all([loadProject(id), getAssets(id)]);
   if (!p) { showProjects(); return; }
-  await startEditor(p, blobs, await decodeAll(blobs));
+  // Leftovers from a session that never closed cleanly (the app was swiped away) go now, before anything decodes.
+  const keep = referencedAssets(p);
+  if ([...blobs.keys()].some((k) => !keep.has(k))) {
+    for (const k of [...blobs.keys()]) if (!keep.has(k)) blobs.delete(k);
+    void deleteAssetsExcept(p.id, keep).catch((e) => console.error('asset cleanup failed', e));
+  }
+  await startEditor(p, blobs, await decodeAll(blobs, p));
 }
 
-async function openNew(p: Project, assets?: Map<string, Blob>): Promise<void> {
+async function openNew(p: Project, assets?: Map<string, Blob>, video?: Blob): Promise<void> {
   const blobs = assets ?? new Map<string, Blob>();
-  await startEditor(p, blobs, await decodeAll(blobs));
+  await startEditor(p, blobs, await decodeAll(blobs, p), video);
 }
 
 let toastTimer = 0;
@@ -98,7 +109,7 @@ function confirmUnsaved(save: () => void, discard: () => void): void {
   box.appendChild(actions);
 }
 
-async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: Map<string, ImageBitmap>): Promise<void> {
+async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: Map<string, ImageBitmap>, startVideo?: Blob): Promise<void> {
   await session?.close();
   screen?.close();
   screen = null;
@@ -107,8 +118,14 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
   let thumbAt = 0, thumbDirty = true, thumbBusy = false, changes = 0, lastActivity = 0, ending = false;
   rescue = { project: () => latest, blobs };
   if (!storageOk) saveFailed();
+  // Enough for the frame shown, one behind and playback's read-ahead.
+  const frames = new FrameWindow(async (id) => {
+    const blob = blobs.get(id);
+    return blob ? decodeBitmap(blob) : null;
+  }, 16);
   const assets: EditorAssets = {
-    get: (id) => bitmaps.get(id),
+    get: (id) => bitmaps.get(id) ?? frames.get(id),
+    ensure: (ids) => frames.ensure(ids.filter((id) => !bitmaps.has(id))),
     put: (id, bmp) => { bitmaps.set(id, bmp); },
     putBlob: (id, blob) => {
       blobs.set(id, blob);
@@ -167,6 +184,10 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
       await saver.flush();
       await saveWithThumb();
       saveWorked();
+      // Undo history ends with the session, so pictures no layer uses any more (undone or replaced video imports) can go.
+      const keep = referencedAssets(latest);
+      for (const id of [...blobs.keys()]) if (!keep.has(id)) blobs.delete(id);
+      if (storageOk) void deleteAssetsExcept(latest.id, keep).catch((e) => console.error('asset cleanup failed', e));
     } catch (e) {
       console.error('final save failed', e);
       saveFailed(); // the banner stays up on the projects screen; its Save file button still holds this drawing
@@ -174,12 +195,14 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
     saver.dispose(); // no stale retry may overwrite a newer save after this session
 
     for (const b of bitmaps.values()) b.close();
+    frames.close();
     if (import.meta.env.DEV) delete (window as unknown as { __bp?: unknown }).__bp;
   };
   session = { close: end };
 
   const opts: EditorDeps = {
     assets,
+    startVideo,
     onChange: (p) => { latest = p; thumbDirty = true; changes++; saver.schedule(p); },
     onBack: () => {
       const leave = () => void end().then(() => { session = null; showProjects(); });
@@ -205,6 +228,7 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
     stopTimers();
     saver.dispose();
     for (const b of bitmaps.values()) b.close();
+    frames.close();
     rescue = null;
     session = null;
     showProjects();
@@ -214,7 +238,7 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
   // A freshly created project is stored right away so it exists even if nothing is drawn.
   if (storageOk) void saveProject(initial).catch((e) => { console.error(e); saveFailed(); });
 
-  if (import.meta.env.DEV) (window as unknown as { __bp: unknown }).__bp = { get project() { return latest; }, bitmaps };
+  if (import.meta.env.DEV) (window as unknown as { __bp: unknown }).__bp = { get project() { return latest; }, bitmaps, assets };
 }
 
 openDb().then(

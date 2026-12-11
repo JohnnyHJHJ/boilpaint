@@ -8,10 +8,14 @@ import { lassoSelect, transformItems } from '../model/select';
 import { boilFrameAt } from '../model/timing';
 import {
   ANIM_FPS, MAX_ANIM_FRAMES, animFrameAt, animHold, animOf, atFrame, deleteFrame, frameCount, insertFrame, isAnimated, moveFrame,
-  setAnim, setAnimated, storeFrame,
+  isVideo, setAnim, setAnimated, storeFrame, undoFps,
 } from '../model/anim';
+import { addVideoLayer, videoAssetsAt } from '../model/video';
+import { openVideoImport } from './import-video';
+import { isVideoFile } from '../model/video-sampling';
+import { setScan } from '../model/scan';
 import {
-  IDENTITY, type BrushId, type PaperType, type DrawingLayer, type DrawItem, type EraseItem, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
+  IDENTITY, isPicture, type BrushId, type PaperType, type DrawingLayer, type DrawItem, type EraseItem, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
 } from '../model/types';
 import { decodeBitmap } from '../render/assets';
 import { drawItem, type AssetCache } from '../render/brushes';
@@ -47,6 +51,8 @@ export interface EditorDeps {
   assets: EditorAssets;
   onChange(p: Project): void;
   onBack(): void;
+  /** A clip to import as soon as the editor opens (a new drawing made from a video). */
+  startVideo?: Blob;
 }
 
 const TOOL_KEY = 'boilpaint.tool.v1';
@@ -217,6 +223,22 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     // While exporting the editor's rasters are released (the export needs the memory); closing the dialog rebuilds them.
     if (exporting || glLost) return;
     compositor.setProject(q, deps.assets);
+    wantVideo();
+  }
+  /**
+   * Video frames decode on demand: ask for the one shown plus a few around it (more ahead while playing), and show the
+   * current one as soon as it arrives if it wasn't ready.
+   */
+  function wantVideo(): void {
+    const ensure = deps.assets.ensure;
+    if (!ensure || !full.layers.some(isVideo)) return;
+    const at = cur;
+    const ready = () => videoAssetsAt(full, at).every((id) => deps.assets.get(id));
+    const missing = !ready();
+    const ids: string[] = [];
+    for (let d = -1; d <= (playing ? 8 : 2); d++) if (d) ids.push(...videoAssetsAt(full, at + d));
+    ids.push(...videoAssetsAt(full, at)); // newest last: the window keeps it longest
+    void ensure.call(deps.assets, ids).then(() => { if (missing && !closed && at === cur && ready()) pushGL(); });
   }
   // No WebGL2 (or the canvas is over this GPU's limit): undo what was set up and let the caller recover.
   let compositor!: Compositor;
@@ -307,9 +329,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (!r) return;
     const same = r.timing.hold === full.timing.hold && r.timing.frames === full.timing.frames;
     let next: Project = same ? r : { ...r, timing: { ...full.timing } };
-    next = { ...next, paper: full.paper }; // paper is a setting too
+    next = { ...next, paper: full.paper, scan: full.scan }; // paper and Print & scan are settings too
     const a = animOf(full);
-    if (next.anim || full.anim) next = setAnim(next, { fps: a.fps, onion: a.onion });
+    if (next.anim || full.anim) next = setAnim(next, { fps: undoFps(r, full), onion: a.onion }); // an import's fps change undoes with it
     full = next;
     cur = Math.min(cur, frameCount(full) - 1);
     p = atFrame(full, cur);
@@ -345,6 +367,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (!playing) return;
     playing = false;
     overlayDirty = true;
+    dirty = true; // back to the straight sheet
     refreshFrames();
     refreshLayers();
   }
@@ -489,7 +512,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     sel.clear();
     hiddenIds = null;
     if (!layer) { pushGL(); return; }
-    if (layer.kind === 'image') commitProject(updateLayer(p, layer.id, { transform: mul(m, layer.transform) }));
+    if (isPicture(layer)) commitProject(updateLayer(p, layer.id, { transform: mul(m, layer.transform) }));
     else commitProject(updateLayer(p, layer.id, { items: transformItems(layer, ids, m).items }));
     pushGL();
   }
@@ -498,7 +521,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   function syncSelect(): void {
     if (tool !== 'select' || sel.active || sel.lassoing) return;
     const l = getLayer(p, p.activeLayerId);
-    if (l?.kind === 'image') sel.begin({ image: l });
+    if (l && isPicture(l)) sel.begin({ image: l });
   }
 
   /** Applies `fn` (after folding in the pending transform) to the layer as one history step; reselects `again` ids. */
@@ -609,7 +632,33 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       box.appendChild(el('div', 'bp-row-label bp-sub', 'Paper moves with the boil'));
       box.appendChild(chips(['still', 'moves'], { still: 'Still', moves: 'Moves' }, cur.moves ? 'moves' : 'still', (v) => setPaper({ ...full.paper!, moves: v === 'moves' })));
     }
+    // Print & scan: each frame looks printed, drawn on and rescanned (the sheet shift shows when playing and in exports).
+    box.appendChild(el('div', 'bp-panel-title bp-scan-title', 'Print & scan'));
+    const scan = full.scan;
+    box.appendChild(chips(['off', 'on'], { off: 'Off', on: 'On' }, scan ? 'on' : 'off', (v) => {
+      setScanCfg(v === 'on' ? { strength: 60, edge: true } : undefined);
+      popover.open(paperBtn, paperPanel(), 'below');
+    }));
+    if (scan) {
+      const row = el('label', 'bp-row');
+      row.appendChild(el('span', 'bp-row-label', 'Strength'));
+      const r = el('input', 'bp-range');
+      r.type = 'range'; r.min = '5'; r.max = '100'; r.value = String(scan.strength);
+      const out = el('span', 'bp-row-value', String(scan.strength));
+      r.addEventListener('input', () => { out.textContent = r.value; setScanCfg({ ...full.scan!, strength: +r.value }); });
+      row.append(r, out);
+      box.appendChild(row);
+      box.appendChild(el('div', 'bp-row-label bp-sub', 'Sheet edge'));
+      box.appendChild(chips(['off', 'on'], { off: 'Off', on: 'On' }, scan.edge ? 'on' : 'off', (v) => setScanCfg({ ...full.scan!, edge: v === 'on' })));
+      box.appendChild(el('p', 'bp-note', 'Each frame gets its own sheet. The shift and tilt show when playing and in exports.'));
+    }
     return box;
+  }
+  function setScanCfg(scan: Project['scan']): void {
+    full = setScan(full, scan);
+    p = atFrame(full, cur);
+    deps.onChange(full);
+    pushGL();
   }
   paperBtn.addEventListener('click', () => {
     if (popover.isFor(paperBtn)) popover.close();
@@ -928,13 +977,14 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     refreshPopLayers = openLayersPanel(layersBtn, layersCtx);
   });
   const fileInput = el('input');
-  fileInput.type = 'file'; fileInput.accept = 'image/*';
+  fileInput.type = 'file'; fileInput.accept = 'image/*,video/*';
   fileInput.addEventListener('change', () => {
     const f = fileInput.files?.[0];
     fileInput.value = '';
     if (f) void importFile(f);
   });
   async function importFile(f: Blob): Promise<void> {
+    if (isVideoFile(f as File)) { await importVideo(f); return; }
     try {
       const layer = await importImage(f, p, deps.assets);
       if (closed) return;
@@ -945,6 +995,18 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       say('That picture did not open');
     }
   }
+  /** A video becomes the drawing's video layer (replacing any earlier one), in one undo step. */
+  async function importVideo(f: Blob): Promise<void> {
+    stopPlay();
+    const a = animOf(full);
+    const hasFrames = frameCount(full) > 1;
+    const res = await openVideoImport(f, full, deps.assets, { defaultFps: hasFrames ? a.fps : 8, hasFrames, currentFps: a.fps, say });
+    if (!res || closed) return;
+    if (!full.layers.some(isVideo) && full.layers.length >= MAX_LAYERS) { say('Layer limit reached'); return; }
+    commitFull(addVideoLayer(full, res.layer, res.fps));
+  }
+  if (deps.startVideo) { const v = deps.startVideo; queueMicrotask(() => void importVideo(v)); }
+  if (import.meta.env.DEV) (window as unknown as { __bpImport?: (f: Blob) => Promise<void> }).__bpImport = importFile; // browser tests
   imageBtn.addEventListener('click', () => {
     popover.close();
     endSelection(true);
@@ -1508,7 +1570,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (glLost || exporting) {
       // nothing to draw with (lost), or nothing to draw (suspended for the export): the canvas keeps its last frame
     } else if (dirty || bf !== lastBf) {
-      compositor.render(bf, view);
+      compositor.render(bf, view, { cel: cur, sheet: playing }); // the sheet shift shows only in playback
       lastBf = bf;
       dirty = false;
     }

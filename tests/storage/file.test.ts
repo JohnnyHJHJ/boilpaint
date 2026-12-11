@@ -6,7 +6,10 @@ import { openBoilFile, saveBoilFile } from '../../src/storage/file';
 const png = (n: number) => new Blob([new Uint8Array([137, 80, 78, 71, n])], { type: 'image/png' });
 
 test('saveBoilFile → openBoilFile round-trips project and assets with a new id', async () => {
-  const p = createProject({ name: 'Cat', width: 1080, height: 1920, background: '#ffffff' });
+  const { addImageLayer, imageLayerFor } = await import('../../src/model/project');
+  const p0 = createProject({ name: 'Cat', width: 1080, height: 1920, background: '#ffffff' });
+  const p1 = addImageLayer(p0, imageLayerFor(p0, 10, 10, 'a1'));
+  const p = addImageLayer(p1, imageLayerFor(p1, 10, 10, 'a2'));
   const assets = new Map([['a1', png(1)], ['a2', png(2)]]);
   const out = await openBoilFile(await saveBoilFile(p, assets));
   expect(out.project.id).not.toBe(p.id);
@@ -53,4 +56,31 @@ test('openBoilFile ignores unexpected paths and oversized declared entries', asy
   // a zip whose project.json declares > 50 MB when inflated
   const big = zipSync({ 'project.json': new Uint8Array(51 * 1024 * 1024) });
   await expect(openBoilFile(new Blob([big as BlobPart]))).rejects.toThrow('Not a Boilpaint file');
+});
+
+test('sanitizeProject keeps a valid scan and clamps strength', async () => {
+  const { sanitizeProject } = await import('../../src/storage/file');
+  const p = createProject({ name: 'S', width: 100, height: 100, background: '#fff' });
+  expect(sanitizeProject({ ...p, scan: { strength: 150, edge: true } })!.scan).toEqual({ strength: 100, edge: true });
+  expect(sanitizeProject({ ...p, scan: 'yes' })!.scan).toBeUndefined();
+});
+
+test('a video layer survives sanitizing; a broken one is rejected', async () => {
+  const { sanitizeProject } = await import('../../src/storage/file');
+  const { addVideoLayer, videoLayerFor } = await import('../../src/model/video');
+  const p0 = createProject({ name: 'V', width: 100, height: 100, background: '#fff' });
+  const p = addVideoLayer(p0, videoLayerFor(p0, 50, 50, ['v0', 'v1']), 8);
+  expect(sanitizeProject(p)!.layers[0].kind).toBe('video');
+  const broken = (frames: unknown) => ({ ...p, layers: p.layers.map((l) => (l.kind === 'video' ? { ...l, frames } : l)) });
+  expect(sanitizeProject(broken([]))).toBeNull();
+  expect(sanitizeProject(broken([1, 2]))).toBeNull();
+});
+
+test('saveBoilFile skips unreferenced assets', async () => {
+  const { unzipSync } = await import('fflate');
+  const { addImageLayer, imageLayerFor } = await import('../../src/model/project');
+  const p0 = createProject({ name: 'U', width: 100, height: 100, background: '#fff' });
+  const p = addImageLayer(p0, imageLayerFor(p0, 10, 10, 'keep'));
+  const zip = unzipSync(new Uint8Array(await (await saveBoilFile(p, new Map([['keep', png(1)], ['old', png(2)]]))).arrayBuffer()));
+  expect(Object.keys(zip).filter((k) => k.startsWith('assets/'))).toEqual(['assets/keep.png']);
 });

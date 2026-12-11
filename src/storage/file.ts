@@ -1,6 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import { newId } from '../model/project';
-import { sanitizeAnim } from '../model/anim';
+import { referencedAssets } from '../model/assets';
+import { MAX_ANIM_FRAMES, sanitizeAnim } from '../model/anim';
 import { DEFAULT_TIMING } from '../model/timing';
 import type { PaperType, Project } from '../model/types';
 import { PAPER_TYPES } from '../render/paper';
@@ -12,8 +13,10 @@ export async function saveBoilFile(p: Project, assets: Map<string, Blob>): Promi
   const files: Zippable = {
     'project.json': [strToU8(JSON.stringify({ format: 'boilpaint', version: 1, project: p })), { level: 6 }],
   };
-  // PNGs are already compressed: store them (level 0).
-  for (const [id, blob] of assets) files[`assets/${id}.png`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
+  // Pictures are already compressed: store them (level 0). Only assets the drawing still uses are written.
+  // Every asset is named .png, though video frames are JPEG bytes: createImageBitmap sniffs the real type.
+  const used = referencedAssets(p);
+  for (const [id, blob] of assets) if (used.has(id)) files[`assets/${id}.png`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
   return new Blob([zipSync(files) as BlobPart], { type: 'application/zip' });
 }
 
@@ -31,6 +34,10 @@ function validLayer(l: unknown): boolean {
   if (!isObj(l) || typeof l.id !== 'string') return false;
   if (l.kind === 'drawing') return Array.isArray(l.items) && (l.frames === undefined || (Array.isArray(l.frames) && l.frames.every(Array.isArray)));
   if (l.kind === 'image') return typeof l.asset === 'string' && isNum(l.w) && isNum(l.h);
+  if (l.kind === 'video') {
+    return typeof l.asset === 'string' && isNum(l.w) && isNum(l.h) && Array.isArray(l.frames) && l.frames.length >= 1
+      && l.frames.length <= MAX_ANIM_FRAMES && l.frames.every((f) => typeof f === 'string');
+  }
   return false;
 }
 
@@ -48,8 +55,10 @@ export function sanitizeProject(x: unknown): Project | null {
   const paper = pp && PAPER_TYPES.includes(pp.type as PaperType)
     ? { type: pp.type as PaperType, strength: isNum(pp.strength) ? Math.max(0, Math.min(100, Math.round(pp.strength))) : 60, moves: pp.moves === true }
     : undefined;
+  const sc = isObj(x.scan) ? x.scan : null;
+  const scan = sc && isNum(sc.strength) ? { strength: Math.max(0, Math.min(100, Math.round(sc.strength))), edge: sc.edge === true } : undefined;
   return sanitizeAnim({
-    ...(x as unknown as Project), timing: { hold, frames }, activeLayerId, paper,
+    ...(x as unknown as Project), timing: { hold, frames }, activeLayerId, paper, scan,
     createdAt: isNum(x.createdAt) ? x.createdAt : now, updatedAt: isNum(x.updatedAt) ? x.updatedAt : now,
   });
 }

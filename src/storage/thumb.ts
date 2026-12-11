@@ -1,6 +1,6 @@
 import { paperScale, paperTile } from '../render/paper';
 import { atFrame } from '../model/anim';
-import type { Mat2D, Project } from '../model/types';
+import { isPicture, type Mat2D, type Project } from '../model/types';
 import { drawItem, type AssetCache } from '../render/brushes';
 
 export const THUMB_LONG_SIDE = 256;
@@ -38,7 +38,7 @@ export async function makeThumb(p: Project, assets: AssetCache): Promise<Blob | 
     let layerCanvas: OffscreenCanvas | null = null;
     for (const l of atFrame(p, 0).layers) { // an animation's thumbnail is its first frame
       if (!l.visible || l.opacity <= 0) continue;
-      if (l.kind === 'image') {
+      if (isPicture(l)) {
         const bmp = assets.get(l.asset);
         if (!bmp) continue;
         g.save();

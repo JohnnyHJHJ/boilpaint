@@ -16,3 +16,8 @@ describe('boil types', () => {
     expect(effectPad({ type: 'boil', strength: 9999 })).toBe(effectPad({ type: 'boil', strength: 300 }));
   });
 });
+
+test('quad shader declares the scan uniforms', async () => {
+  const { QUAD_FS } = await import('../../src/render/shaders');
+  for (const u of ['uScanK', 'uSheet', 'uEdge', 'uSheetOn', 'uBed']) expect(QUAD_FS).toContain(`uniform`), expect(QUAD_FS).toContain(u);
+});

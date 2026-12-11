@@ -1,7 +1,8 @@
 import { mulberry32 } from '../model/rng';
 import type { BrushId, Item, Mat2D } from '../model/types';
 
-export interface AssetCache { get(id: string): ImageBitmap | undefined }
+/** Decoded pictures by asset id. `ensure` (when present) loads ids that are decoded on demand, such as video frames. */
+export interface AssetCache { get(id: string): ImageBitmap | undefined; ensure?(ids: string[]): Promise<void> }
 
 type Ctx = OffscreenCanvasRenderingContext2D;
 type Rng = () => number;

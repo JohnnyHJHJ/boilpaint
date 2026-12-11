@@ -24,3 +24,15 @@ test('save, list, keep thumb on later saves, assets per project, delete removes 
   expect((await getAssets(b.id)).size).toBe(1);
   expect((await listProjects()).length).toBe(1);
 });
+
+test('deleteAssetsExcept removes only unkept assets of that project', async () => {
+  const { deleteAssetsExcept } = await import('../../src/storage/db');
+  const a = createProject({ name: 'A', width: 100, height: 100, background: '#fff' });
+  const b = createProject({ name: 'B', width: 100, height: 100, background: '#fff' });
+  await putAsset(a.id, 'k', png(1));
+  await putAsset(a.id, 'x', png(2));
+  await putAsset(b.id, 'x', png(3));
+  expect(await deleteAssetsExcept(a.id, new Set(['k']))).toBe(1);
+  expect([...(await getAssets(a.id)).keys()]).toEqual(['k']);
+  expect([...(await getAssets(b.id)).keys()]).toEqual(['x']);
+});

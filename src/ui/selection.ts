@@ -1,12 +1,12 @@
 import { apply, aroundPoint, itemBounds, mul } from '../model/geometry';
-import { IDENTITY, type DrawItem, type ImageLayer, type Mat2D } from '../model/types';
+import { IDENTITY, type DrawItem, type PictureLayer, type Mat2D } from '../model/types';
 import { drawItem, type AssetCache } from '../render/brushes';
 import { canvasToScreen, type View } from '../render/view';
 
 type Ctx = OffscreenCanvasRenderingContext2D;
 type Pt = [number, number];
 export type Hit = 'move' | 'rotate' | 'scale';
-export type SelectTarget = { items: DrawItem[] } | { image: ImageLayer };
+export type SelectTarget = { items: DrawItem[] } | { image: PictureLayer };
 
 export interface SelectionHost {
   view(): View;

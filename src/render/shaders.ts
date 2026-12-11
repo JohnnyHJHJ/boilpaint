@@ -25,7 +25,12 @@ void main() {
   gl_Position = vec4(p.xy, 0.0, 1.0);
 }`;
 
-/** The artboard, multiplied by the paper tile (uPaperK = 0: no paper). */
+/**
+ * The artboard, multiplied by the paper tile (uPaperK = 0: no paper), then Print & scan (uScanK = 0: off):
+ * printed tones (lifted blacks, a little less color, a gentle S-curve, ink thin in the paper's pits) and, when
+ * uSheetOn, the whole sheet shifted and tilted (uSheet = cos, sin, dx, dy) over a darker scanner bed (uBed), with a
+ * soft shadow along the sheet's edge when uEdge > 0 (its width in canvas px).
+ */
 export const QUAD_FS = /* glsl */ `#version 300 es
 precision highp float;
 uniform sampler2D uTex;
@@ -34,13 +39,48 @@ uniform float uPaperK;
 uniform vec2 uCanvasSize;
 uniform vec2 uPaperOff;
 uniform float uPaperSize;
+uniform float uScanK;
+uniform vec4 uSheet;
+uniform float uSheetOn;
+uniform float uEdge;
+uniform vec3 uBed;
 in vec2 vUV;
 out vec4 outColor;
 void main() {
-  vec4 c = texture(uTex, vUV);
+  vec2 px = vUV * uCanvasSize;
+  vec2 src = px;
+  if (uSheetOn > 0.5) {
+    vec2 ctr = uCanvasSize * 0.5;
+    vec2 d = px - ctr - uSheet.zw;
+    src = ctr + vec2(uSheet.x * d.x + uSheet.y * d.y, -uSheet.y * d.x + uSheet.x * d.y);
+  }
+  vec2 inside = step(vec2(0.0), src) * step(src, uCanvasSize);
+  if (inside.x * inside.y < 0.5) {
+    vec3 bed = uBed;
+    if (uEdge > 0.0) {
+      vec2 out2 = max(-src, src - uCanvasSize);
+      float dist = length(max(out2, vec2(0.0)));
+      bed *= mix(0.72, 1.0, smoothstep(0.0, uEdge, dist));
+    }
+    outColor = vec4(bed, 1.0);
+    return;
+  }
+  vec4 c = texture(uTex, src / uCanvasSize);
+  vec3 t = vec3(1.0);
   if (uPaperK > 0.0) {
-    vec3 t = texture(uPaper, (vUV * uCanvasSize + uPaperOff) / uPaperSize).rgb;
+    t = texture(uPaper, (src + uPaperOff) / uPaperSize).rgb;
     c.rgb *= mix(vec3(1.0), t, uPaperK);
+  }
+  if (uScanK > 0.0) {
+    vec3 col = c.rgb / max(c.a, 1e-4);
+    float l = dot(col, vec3(0.299, 0.587, 0.114));
+    col = mix(col, vec3(l), 0.15 * uScanK);
+    col = mix(col, col * col * (3.0 - 2.0 * col), 0.35 * uScanK);
+    float g = dot(t, vec3(1.0 / 3.0));
+    col += (1.0 - g) * (1.0 - l) * 0.6 * uScanK; // ink doesn't reach the pits
+    float lift = 0.08 * uScanK;
+    col = lift + col * (1.0 - lift);
+    c.rgb = clamp(col, 0.0, 1.0) * c.a;
   }
   outColor = c;
 }`;

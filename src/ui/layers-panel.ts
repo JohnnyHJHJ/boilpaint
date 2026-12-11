@@ -1,6 +1,6 @@
 import { frameCount, isAnimated, layerHasContent } from '../model/anim';
 import { addDrawingLayer, duplicateLayer, getLayer, mergeDown, mergeDownBlocker, moveLayer, removeLayer, updateLayer } from '../model/project';
-import type { Layer, Project } from '../model/types';
+import { isPicture, type Layer, type Project } from '../model/types';
 import { drawItem, type AssetCache } from '../render/brushes';
 import type { Popover } from './popover';
 import { BOIL_LABELS, BOIL_TYPES, MAX_STRENGTH, chips, el } from './tools';
@@ -27,7 +27,7 @@ const thumbCache = new WeakMap<object, OffscreenCanvas>();
 function thumbnail(p: Project, l: Layer, assets: AssetCache): OffscreenCanvas | null {
   // Drawing layers key on their items; image layers on the layer itself (transform and size matter, bitmaps are shared by duplicates).
   const key: object = l.kind === 'drawing' ? l.items : l;
-  if (l.kind === 'image' && !assets.get(l.asset)) return null;
+  if (isPicture(l) && !assets.get(l.asset)) return null;
   const s = THUMB / Math.max(p.width, p.height);
   const w = Math.max(1, Math.round(p.width * s)), h = Math.max(1, Math.round(p.height * s));
   const hit = thumbCache.get(key);
@@ -132,7 +132,7 @@ export function buildLayersPanel(ctx: LayersCtx): { box: HTMLElement; refresh():
       name.appendChild(input);
       queueMicrotask(() => { input.focus(); input.select(); });
     } else {
-      name.textContent = l.name;
+      name.textContent = l.kind === 'video' ? `${l.name} · ${new Set(l.frames).size} frames` : l.name;
       name.addEventListener('click', (e) => {
         if (!active) return;
         e.stopPropagation();
@@ -221,7 +221,7 @@ export function buildLayersPanel(ctx: LayersCtx): { box: HTMLElement; refresh():
       if (isAnimated(l)) extra.appendChild(el('p', 'bp-note', 'Making it the same on every frame keeps only the frame you see.'));
       return;
     }
-    if (!l || l.kind !== 'image') return;
+    if (!l || !isPicture(l)) return;
     extra.appendChild(el('div', 'bp-row-label bp-sub', 'Boil'));
     extra.appendChild(chips(BOIL_TYPES, BOIL_LABELS, l.boil.type, (t) => {
       edit((q) => updateLayer(q, l.id, { boil: { ...l.boil, type: t } }));
@@ -250,7 +250,7 @@ export function buildLayersPanel(ctx: LayersCtx): { box: HTMLElement; refresh():
     add.disabled = full;
     add.addEventListener('click', () => edit((q) => addDrawingLayer(q)));
     const dup = button('Duplicate layer', 'Duplicate');
-    dup.disabled = full || !l;
+    dup.disabled = full || !l || l.kind === 'video'; // one video per drawing
     dup.addEventListener('click', () => l && edit((q) => duplicateLayer(q, l.id)));
     const blocker = l ? mergeDownBlocker(p, l.id) : 'No layer';
     const merge = button(blocker ?? 'Merge down', 'Merge down');

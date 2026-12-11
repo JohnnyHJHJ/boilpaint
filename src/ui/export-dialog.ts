@@ -1,6 +1,6 @@
 import { exportGif, gifSize } from '../export/gif';
 import { ContextLostError, canExportMp4, exportMp4, exportPng, planExport } from '../export/mp4';
-import { projectLoopFrames } from '../model/anim';
+import { exportLoopFrames, exportsByPass } from '../model/anim';
 import type { Project } from '../model/types';
 import type { AssetCache } from '../render/brushes';
 import { button, modal } from './projects';
@@ -79,8 +79,9 @@ export function openExportDialog(p: Project, assets: AssetCache, onClose?: () =>
   };
   const update = () => {
     const plan = planExport(p, seconds());
-    const loops = plan.frames / projectLoopFrames(p);
-    willText.textContent = `Will export ${plan.seconds.toFixed(3)} s (${loops} ${loops === 1 ? 'loop' : 'loops'})`;
+    const loops = plan.frames / exportLoopFrames(p);
+    const unit = exportsByPass(p) ? (loops === 1 ? 'pass' : 'passes') : (loops === 1 ? 'loop' : 'loops');
+    willText.textContent = `Will export ${plan.seconds.toFixed(3)} s (${loops} ${unit})`;
     warn.hidden = plan.seconds <= LONG_EXPORT_S;
     warn.textContent = 'Long videos are saved at lower quality to fit in memory.';
   };
