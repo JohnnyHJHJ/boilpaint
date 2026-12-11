@@ -1,4 +1,5 @@
-import { PALETTE } from '../model/palette';
+import { COLOR_SETS, COLOR_SET_KEY, colorSetIndex } from '../model/color-sets';
+import { colorWheel } from './color-wheel';
 import type { Popover } from './popover';
 import { el, safeStorage } from './tools';
 
@@ -78,6 +79,7 @@ export interface PalettePanel {
   setColor(c: string): void;
   /** Record that ink of this color was put down (feeds the recent row). */
   noteUsed(c: string): void;
+  recent(): string[];
 }
 
 export function buildPalette(popover: Popover, onColor: (c: string) => void, pickerSide: () => 'left' | 'right' = () => 'left'): PalettePanel {
@@ -98,7 +100,6 @@ export function buildPalette(popover: Popover, onColor: (c: string) => void, pic
 
   const scroll = el('div', 'bp-palette-scroll');
   root.appendChild(scroll);
-  const swatches: HTMLButtonElement[] = [];
   const swatch = (c: string | null, extra = '') => {
     const b = el('button', 'bp-swatch' + (extra ? ' ' + extra : ''));
     b.type = 'button';
@@ -106,14 +107,8 @@ export function buildPalette(popover: Popover, onColor: (c: string) => void, pic
     return b;
   };
 
-  const grid = el('div', 'bp-swatch-grid');
-  for (const c of PALETTE) {
-    const b = swatch(c);
-    b.addEventListener('click', () => setColor(c));
-    swatches.push(b);
-    grid.appendChild(b);
-  }
-  scroll.appendChild(grid);
+  const sets = colorSetView((c) => setColor(c), () => current);
+  scroll.appendChild(sets.root);
 
   scroll.appendChild(el('div', 'bp-palette-label', 'Recent'));
   const recentGrid = el('div', 'bp-swatch-grid');
@@ -172,7 +167,10 @@ export function buildPalette(popover: Popover, onColor: (c: string) => void, pic
 
   top.addEventListener('click', () => {
     if (popover.isFor(top)) { popover.close(); return; }
-    popover.open(top, hsvPicker(current, (c) => setColor(c, true)), pickerSide());
+    const box = el('div', 'bp-panel bp-wheel-panel');
+    box.appendChild(el('div', 'bp-panel-title', 'Any color'));
+    box.appendChild(colorWheel(current, (c) => setColor(c, true)).root);
+    popover.open(top, box, pickerSide());
   });
 
   renderRecent();
@@ -180,6 +178,7 @@ export function buildPalette(popover: Popover, onColor: (c: string) => void, pic
   return {
     root,
     color: () => current,
+    recent: () => recent,
     setColor: (c) => setColor(c),
     noteUsed(c) {
       const next = pushRecent(recent, c);
@@ -191,86 +190,51 @@ export function buildPalette(popover: Popover, onColor: (c: string) => void, pic
   };
 }
 
-// ---------- HSV picker ----------
+// ---------- color sets ----------
 
-function dragOn(target: HTMLElement, onPoint: (fx: number, fy: number) => void): void {
-  target.style.touchAction = 'none';
-  const at = (e: PointerEvent) => {
-    const r = target.getBoundingClientRect();
-    onPoint(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)));
+/** The swatches of one color set, with ‹ name › to switch sets (the choice is remembered). */
+export function colorSetView(onPick: (c: string) => void, current: () => string): { root: HTMLElement; mark(): void } {
+  const root = el('div', 'bp-sets');
+  const head = el('div', 'bp-sets-head');
+  const prev = el('button', 'bp-sets-arrow', '‹');
+  const next = el('button', 'bp-sets-arrow', '›');
+  prev.type = next.type = 'button';
+  prev.setAttribute('aria-label', 'Previous color set');
+  next.setAttribute('aria-label', 'Next color set');
+  const name = el('select', 'bp-sets-name');
+  name.setAttribute('aria-label', 'Color set');
+  for (const set of COLOR_SETS) {
+    const o = el('option', '', set.name);
+    o.value = set.id;
+    name.appendChild(o);
+  }
+  head.append(prev, name, next);
+  const grid = el('div', 'bp-swatch-grid');
+  root.append(head, grid);
+  let idx = colorSetIndex(safeStorage()?.getItem(COLOR_SET_KEY));
+
+  const mark = () => { const c = current(); for (const b of grid.children) (b as HTMLElement).classList.toggle('on', (b as HTMLElement).dataset.color === c); };
+  const render = () => {
+    const set = COLOR_SETS[idx];
+    name.value = set.id;
+    grid.replaceChildren();
+    for (const c of set.colors) {
+      const b = el('button', 'bp-swatch');
+      b.type = 'button';
+      b.style.background = c; b.dataset.color = c; b.title = c;
+      b.addEventListener('click', () => onPick(c));
+      grid.appendChild(b);
+    }
+    mark();
   };
-  target.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    try { target.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-    at(e);
-  });
-  target.addEventListener('pointermove', (e) => { if (target.hasPointerCapture(e.pointerId)) at(e); });
-}
-
-export function hsvPicker(initial: string, onPick: (c: string) => void): HTMLElement {
-  let [h, s, v] = rgbToHsv(...hexToRgb(initial));
-  const dpr = window.devicePixelRatio || 1;
-  const W = 220, SV_H = 160, HUE_H = 22;
-  const root = el('div', 'bp-panel bp-hsv');
-  root.appendChild(el('div', 'bp-panel-title', 'Any color'));
-
-  const svWrap = el('div', 'bp-hsv-sv');
-  const sv = el('canvas');
-  sv.width = Math.round(W * dpr); sv.height = Math.round(SV_H * dpr);
-  const svKnob = el('div', 'bp-knob');
-  svWrap.append(sv, svKnob);
-  const hueWrap = el('div', 'bp-hsv-hue');
-  const hue = el('canvas');
-  hue.width = Math.round(W * dpr); hue.height = Math.round(HUE_H * dpr);
-  const hueKnob = el('div', 'bp-knob bp-knob-bar');
-  hueWrap.append(hue, hueKnob);
-
-  const row = el('div', 'bp-hsv-row');
-  const chip = el('div', 'bp-hsv-chip');
-  const hex = el('input', 'bp-hex');
-  hex.type = 'text'; hex.maxLength = 7; hex.spellcheck = false; hex.autocomplete = 'off';
-  row.append(chip, hex);
-  root.append(svWrap, hueWrap, row);
-
-  const g = hue.getContext('2d')!;
-  const grad = g.createLinearGradient(0, 0, hue.width, 0);
-  for (let i = 0; i <= 6; i++) grad.addColorStop(i / 6, `hsl(${i * 60}, 100%, 50%)`);
-  g.fillStyle = grad;
-  g.fillRect(0, 0, hue.width, hue.height);
-
-  const paintSV = () => {
-    const c = sv.getContext('2d')!;
-    c.fillStyle = `hsl(${h}, 100%, 50%)`;
-    c.fillRect(0, 0, sv.width, sv.height);
-    const white = c.createLinearGradient(0, 0, sv.width, 0);
-    white.addColorStop(0, '#fff'); white.addColorStop(1, 'rgba(255,255,255,0)');
-    c.fillStyle = white; c.fillRect(0, 0, sv.width, sv.height);
-    const black = c.createLinearGradient(0, 0, 0, sv.height);
-    black.addColorStop(0, 'rgba(0,0,0,0)'); black.addColorStop(1, '#000');
-    c.fillStyle = black; c.fillRect(0, 0, sv.width, sv.height);
+  const go = (i: number) => {
+    idx = (i + COLOR_SETS.length) % COLOR_SETS.length;
+    try { safeStorage()?.setItem(COLOR_SET_KEY, COLOR_SETS[idx].id); } catch { /* ignore */ }
+    render();
   };
-  const sync = (emit: boolean) => {
-    const c = rgbToHex(...hsvToRgb(h, s, v));
-    svKnob.style.left = s * 100 + '%';
-    svKnob.style.top = (1 - v) * 100 + '%';
-    svKnob.style.background = c;
-    hueKnob.style.left = (h / 360) * 100 + '%';
-    chip.style.background = c;
-    if (document.activeElement !== hex) hex.value = c;
-    if (emit) onPick(c);
-  };
-
-  dragOn(svWrap, (fx, fy) => { s = fx; v = 1 - fy; sync(true); });
-  dragOn(hueWrap, (fx) => { h = Math.min(359.9, fx * 360); paintSV(); sync(true); });
-  hex.addEventListener('input', () => {
-    if (!isHex(hex.value)) return;
-    [h, s, v] = rgbToHsv(...hexToRgb(hex.value));
-    paintSV();
-    sync(true);
-  });
-  hex.addEventListener('blur', () => sync(false));
-
-  paintSV();
-  sync(false);
-  return root;
+  prev.addEventListener('click', () => go(idx - 1));
+  next.addEventListener('click', () => go(idx + 1));
+  name.addEventListener('change', () => go(colorSetIndex(name.value)));
+  render();
+  return { root, mark };
 }

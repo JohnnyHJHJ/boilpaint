@@ -18,16 +18,18 @@ import { drawItem, type AssetCache } from '../render/brushes';
 import { Compositor } from '../render/compositor';
 import { canvasToScreen, fitView, zoomAround, type View } from '../render/view';
 import { importImage } from './import-image';
-import { MAX_LAYERS, openLayersPanel } from './layers-panel';
+import { MAX_LAYERS, openLayersPanel, type LayersCtx } from './layers-panel';
+import { buildStudio, type Studio } from './studio';
 import { buildPalette, rgbToHex } from './palette-panel';
 import { LiveStroke } from './live-stroke';
 import { openExportDialog } from './export-dialog';
 import { Popover } from './popover';
 import { SelectionOverlay } from './selection';
+import { alphaFactor, loadCurve, saveCurve, sizeFactor, type PressureCurve } from '../model/pressure';
 import { PAPER_LABELS, PAPER_TYPES, paperTile } from '../render/paper';
 import {
   BOIL_LABELS, BRUSHES, BRUSH_LABELS, MAX_SIZE, SHAPE_LABELS, brushPanel, buildRail, chips, el, iconButton, isBrush, loadSettings,
-  safeStorage, saveSettings, sizeToSlider, sliderToSize, type RailSlot, type SettingsKey, type ShapeKind, type ToolId,
+  safeStorage, saveSettings, sizeToSlider, sliderToSize, type BrushSettings, type RailSlot, type SettingsKey, type ShapeKind, type ToolId,
 } from './tools';
 
 export type { ToolId } from './tools';
@@ -45,6 +47,7 @@ export interface EditorDeps {
 }
 
 const TOOL_KEY = 'boilpaint.tool.v1';
+const LAYOUT_KEY = 'boilpaint.layout.v1'; // 'studio': sidebars with every setting; anything else: the simple layout
 const HAND_KEY = 'boilpaint.hand.v1'; // 'left': tools on the right, colors on the left
 const HOLDS: Timing['hold'][] = [1, 2, 3, 4];
 const MIN_FRAMES = 2, MAX_FRAMES = 8;
@@ -82,6 +85,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let playing = false, playT0 = 0, playV0 = 0; // playback clock: started at playT0 from video frame playV0
   let onion: { key: string; canvas: OffscreenCanvas | null } | null = null; // cached onion-skin image
   const settings = loadSettings();
+  let curve: PressureCurve = loadCurve(safeStorage()); // pen pressure curve, shared by all brushes
   const savedTool = loadToolState();
   let tool: ToolId = savedTool.tool;
   let lastBrush: BrushId = savedTool.lastBrush;
@@ -101,6 +105,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let sizing: { key: SettingsKey; pos: number } | null = null; // three-finger size slide in progress
   let leftHanded = safeStorage()?.getItem(HAND_KEY) === 'left';
   let focus = false; // everything but the canvas hidden
+  let studio: Studio | null = null; // the studio sidebars, built the first time they're shown
+  let studioOn = false;
   let fitted = true; // the view is the automatic fit (not panned or zoomed by hand), so layout changes may refit it
 
   // ---------- DOM ----------
@@ -124,7 +130,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   const swapBtn = iconButton('swap', 'Swap sides (left-handed)');
   const paperBtn = iconButton('paper', 'Paper');
   const focusBtn = iconButton('focus', 'Hide everything but the canvas');
-  left.append(backBtn, timingBtn, paperBtn, swapBtn);
+  const studioBtn = iconButton('studio', 'Studio layout (sidebars with every setting)');
+  left.append(backBtn, timingBtn, paperBtn, swapBtn, studioBtn);
   center.append(selectBtn, undoBtn, redoBtn);
   right.append(focusBtn, layersBtn, imageBtn, exportBtn);
   top.append(left, center, right);
@@ -136,6 +143,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   const palette = buildPalette(popover, () => {
     // Choosing a swatch means "I want to paint": leave non-painting tools (but not mid eyedropper pick).
     refreshSize(); // the chip's dot wears the color
+    if (studioOn) studio?.refreshColor();
     if (live?.kind === 'pick') return;
     if (tool === 'select' && sel.active) return; // keep the selection so Recolor can use the new color
     if (tool === 'eraser' || tool === 'select' || tool === 'eyedropper') setTool(lastBrush);
@@ -241,7 +249,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   updateUndo();
 
   // ---------- project changes ----------
-  let refreshLayers: (() => void) | null = null;
+  let refreshPopLayers: (() => void) | null = null;
+  const refreshLayers = () => { refreshPopLayers?.(); studio?.refreshLayers(); };
   function changed(): void {
     deps.onChange(full);
     onion = null;
@@ -250,7 +259,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     pushGL();
     syncSelect();
     updateUndo();
-    refreshLayers?.();
+    refreshLayers();
   }
 
   /** An edit of the frame being drawn (`next` is a frame view): one undo step. */
@@ -300,7 +309,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     overlayDirty = true;
     pushGL();
     refreshFrames();
-    if (!fromPlayback) { syncSelect(); refreshLayers?.(); }
+    if (!fromPlayback) { syncSelect(); refreshLayers(); }
   }
   function startPlay(): void {
     if (frameCount(full) < 2 || playing) return;
@@ -317,7 +326,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     playing = false;
     overlayDirty = true;
     refreshFrames();
-    refreshLayers?.();
+    refreshLayers();
   }
   function addFrame(copy: boolean): void {
     if (frameCount(full) >= MAX_ANIM_FRAMES) { say(`Frame limit reached (${MAX_ANIM_FRAMES})`); return; }
@@ -618,6 +627,11 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   }
 
   const persistSettings = () => { saveSettings(settings); refreshSize(); };
+  /** The pressure curve, shared by every brush panel (and the studio sidebar). */
+  const curveHost = {
+    curve: () => curve,
+    setCurve: (c: PressureCurve) => { curve = c; saveCurve(c, safeStorage()); },
+  };
 
   /** The size slider and chip show the brush the size applies to (the eraser, or the last brush for fills and shapes). */
   function refreshSize(): void {
@@ -629,6 +643,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     chipDot.style.background = key === 'eraser' ? '#ffffff' : palette.color();
     chipDot.classList.toggle('square', key === 'pixel');
     chipBoil.textContent = key === 'eraser' ? 'Eraser' : st.boil.type === 'none' || st.boil.strength === 0 ? 'Still' : `${BOIL_LABELS[st.boil.type]} ${st.boil.strength}`;
+    if (studioOn) studio?.refreshTool();
   }
   sizeRange.addEventListener('input', () => {
     const key = sizeKey();
@@ -652,7 +667,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const holder = el('div');
     const render = (b: BrushId) => {
       for (const c of row.children) (c as HTMLElement).classList.toggle('on', (c as HTMLElement).dataset.brush === b);
-      const panel = brushPanel(b, settings[b], palette.color(), persistSettings);
+      const panel = brushPanel(b, settings[b], palette.color(), persistSettings, curveHost);
       panel.classList.add('bp-nested');
       holder.replaceChildren(panel);
     };
@@ -690,7 +705,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     box.appendChild(el('div', 'bp-row-label bp-sub', 'Drawn with'));
     const holder = el('div');
     const renderBrush = () => {
-      const panel = brushPanel(lastBrush, settings[lastBrush], palette.color(), persistSettings);
+      const panel = brushPanel(lastBrush, settings[lastBrush], palette.color(), persistSettings, curveHost);
       panel.classList.add('bp-nested');
       panel.querySelector('.bp-panel-title')?.remove();
       holder.replaceChildren(panel);
@@ -745,6 +760,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     popover.close();
     leftHanded = !leftHanded;
     shell.classList.toggle('bp-lefty', leftHanded);
+    studio?.relayout();
     try { safeStorage()?.setItem(HAND_KEY, leftHanded ? 'left' : 'right'); } catch { /* ignore */ }
     if (fitted) setView(fit());
     say(leftHanded ? 'Tools on the right, colors on the left' : 'Tools on the left, colors on the right');
@@ -769,14 +785,47 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   });
   undoBtn.addEventListener('click', undo);
   redoBtn.addEventListener('click', redo);
+  const layersCtx: LayersCtx = {
+    popover, assets: deps.assets, project: () => p, commit: commitProject,
+    activate: (id) => { if (id !== p.activeLayerId) { endSelection(true); full = { ...full, activeLayerId: id }; p = atFrame(full, cur); changed(); } },
+    setAnimated: (id, on) => commitFull(setAnimated(full, id, on, cur)),
+  };
+
+  // ---------- studio layout ----------
+  function setStudio(on: boolean): void {
+    popover.close();
+    studioOn = on;
+    if (on && !studio) {
+      studio = buildStudio({
+        tool: () => tool, lastBrush: () => lastBrush, shapeKind: () => shapeKind,
+        setTool: (t) => { popover.close(); setTool(t); },
+        setBrushKeepTool: (b) => { lastBrush = b; setTool(tool); },
+        setShape: (k) => { shapeKind = k; setTool('shape'); },
+        settings, settingsChanged: () => { persistSettings(); overlayDirty = true; },
+        color: () => palette.color(), setColor: (c) => palette.setColor(c), recent: () => palette.recent(),
+        curve: curveHost, layers: layersCtx,
+        layoutChanged: () => { if (fitted) setView(fit()); },
+      });
+      shell.append(studio.left, studio.right);
+      studio.relayout();
+      unguard.push(...[studio.left, studio.right].map((e) => guardTouches(e, () => performance.now() < tracker.penActiveUntil())));
+    }
+    shell.classList.toggle('bp-studio', on);
+    studioBtn.classList.toggle('active', on);
+    studioBtn.title = on ? 'Simple layout' : 'Studio layout (sidebars with every setting)';
+    try { safeStorage()?.setItem(LAYOUT_KEY, on ? 'studio' : 'simple'); } catch { /* ignore */ }
+    if (on) { studio!.refreshTool(); studio!.refreshColor(); studio!.refreshLayers(); }
+    if (fitted) setView(fit());
+  }
+  studioBtn.addEventListener('click', () => {
+    setStudio(!studioOn);
+    say(studioOn ? 'Studio layout: tap the same button for the simple one' : 'Simple layout');
+  });
+
   layersBtn.addEventListener('click', () => {
     if (popover.isFor(layersBtn)) { popover.close(); return; }
     endSelection(true);
-    refreshLayers = openLayersPanel(layersBtn, {
-      popover, assets: deps.assets, project: () => p, commit: commitProject,
-      activate: (id) => { if (id !== p.activeLayerId) { endSelection(true); full = { ...full, activeLayerId: id }; p = atFrame(full, cur); changed(); } },
-      setAnimated: (id, on) => commitFull(setAnimated(full, id, on, cur)),
-    });
+    refreshPopLayers = openLayersPanel(layersBtn, layersCtx);
   });
   const fileInput = el('input');
   fileInput.type = 'file'; fileInput.accept = 'image/*';
@@ -834,7 +883,15 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     return l && l.kind === 'drawing' ? l : null;
   }
 
-  function onStrokeStart({ x, y, route }: { x: number; y: number; route: 'draw' | 'erase' }): void {
+  /** Pressure factors for a stroke being drawn, or null when this brush ignores pressure. */
+  function pressOf(s: BrushSettings, pressure: number): { w?: number[]; a?: number[] } {
+    return {
+      w: s.pSize > 0 ? [sizeFactor(curve, pressure, s.pSize)] : undefined,
+      a: s.pOpacity > 0 ? [alphaFactor(curve, pressure, s.pOpacity)] : undefined,
+    };
+  }
+
+  function onStrokeStart({ x, y, route, pressure }: { x: number; y: number; route: 'draw' | 'erase'; pressure: number }): void {
     live = null;
     stopPlay(); // touching the canvas with the pen stops playback on the frame shown
     if (exporting) return; // no live stroke: move/end are no-ops
@@ -858,6 +915,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
         id: newId(), kind: 'stroke', brush: tool, color: palette.color(), size: s.size, opacity: s.opacity,
         points: [r2(x), r2(y)], boil: { ...s.boil }, seed: randomSeed(), transform: IDENTITY,
       };
+      const pr = pressOf(s, pressure);
+      if (pr.w) item.w = pr.w;
+      if (pr.a) item.a = pr.a;
       live = { kind: 'stroke', predicted: [], item, preview: new LiveStroke(item, deps.assets) };
     } else if (tool === 'shape') {
       const s = settings[lastBrush];
@@ -921,13 +981,21 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (ids.length) startSelection(ids);
   }
 
-  function onStrokeMove(points: number[], predicted: number[]): void {
+  function onStrokeMove(points: number[], predicted: number[], pressures: number[]): void {
     if (!live) return;
     const n = points.length;
     if (hold && n >= 2 && Math.hypot(points[n - 2] - hold.x, points[n - 1] - hold.y) * view.scale > HOLD_SLOP_PX * dpr) cancelHold();
     if (live.kind === 'stroke' || live.kind === 'erase') {
       for (let i = 0; i < n; i++) live.item.points.push(r2(points[i]));
       live.predicted = predicted;
+      if (live.kind === 'stroke' && (live.item.w || live.item.a)) {
+        const s = settings[live.item.brush];
+        for (let i = 0; i < n / 2; i++) {
+          const pr = pressures[i] ?? 1;
+          live.item.w?.push(sizeFactor(curve, pr, s.pSize));
+          live.item.a?.push(alphaFactor(curve, pr, s.pOpacity));
+        }
+      }
     } else if (live.kind === 'shape' && n >= 2) {
       live.item = { ...live.item, b: [r2(points[n - 2]), r2(points[n - 1])] };
     } else if (live.kind === 'pick' && n >= 2) {
@@ -970,7 +1038,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     }
     if (!item || (dismissPress && isTap(item))) return;
     commitProject(appendItem(p, layer.id, item));
-    if (item.kind !== 'erase') palette.noteUsed(item.color);
+    if (item.kind !== 'erase') { palette.noteUsed(item.color); if (studioOn) studio?.refreshColor(); }
   }
 
   /** True when an item's points all sit within a few screen pixels of each other. */
@@ -1066,6 +1134,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (!getLayer(p, layerId)) return; // layer vanished while decoding
     commitProject(appendItem(p, layerId, item));
     palette.noteUsed(color);
+    if (studioOn) studio?.refreshColor();
   }
 
   function drawOverlay(): void {
@@ -1216,6 +1285,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
 
   // Palms resting on the tools or colors press nothing (the canvas has its own palm rejection).
   const unguard = [top, rail.root, palette.root, bar, frameBar].map((e) => guardTouches(e, () => performance.now() < tracker.penActiveUntil()));
+  if (safeStorage()?.getItem(LAYOUT_KEY) === 'studio') setStudio(true);
 
   const gesture = new GestureTracker();
   gesture.onTransform = ({ dx, dy, scale, cx, cy }) => {
@@ -1288,7 +1358,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     let l = 0, r = s.width, t = 0, bottom = 0;
     if (!focus) {
       // The rail and the palette each sit on one side (which one depends on handedness).
-      for (const panel of [rail.root, palette.root]) {
+      for (const panel of [rail.root, palette.root, ...(studio ? [studio.left, studio.right] : [])]) {
         const b = panel.getBoundingClientRect();
         if (b.width === 0) continue;
         if ((b.left + b.right) / 2 - s.left < s.width / 2) l = Math.max(l, b.right - s.left);
@@ -1298,6 +1368,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       const fb = frameBar.getBoundingClientRect();
       if (fb.height > 0) bottom = Math.max(0, s.bottom - fb.top);
     }
+    // In the studio layout the frame strip sits under the canvas area, between the sidebars.
+    frameBar.style.left = studioOn && !focus ? `${(l + r) / 2}px` : '';
+    frameBar.style.maxWidth = studioOn && !focus ? `${Math.max(160, r - l - 24)}px` : '';
     const w = Math.max(100, r - l), h = Math.max(100, s.height - t - bottom);
     const v = fitView(p.width, p.height, w * dpr, h * dpr, 24 * dpr);
     return { ...v, tx: v.tx + l * dpr, ty: v.ty + t * dpr };
@@ -1348,6 +1421,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       cancelHold();
       for (const u of unguard) u();
       tracker.dispose();
+      studio?.dispose();
       ro.disconnect();
       stage.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKey);

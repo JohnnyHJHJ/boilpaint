@@ -3,10 +3,13 @@ import { BOIL_LABELS, BOIL_TYPES, MAX_STRENGTH } from '../render/shaders';
 import type { StrokeItem } from '../model/types';
 import { drawItem, type AssetCache } from '../render/brushes';
 import { ICONS } from './icons';
+import { alphaFactor, sizeFactor, type PressureCurve } from '../model/pressure';
+import { curveEditor, type CurveHost } from './pressure-ui';
 
 export type ToolId = BrushId | 'eraser' | 'fill' | 'lasso' | 'eyedropper' | 'shape' | 'select';
 export type ShapeKind = 'line' | 'rect' | 'ellipse';
-export interface BrushSettings { size: number; opacity: number; boil: BoilSetting }
+/** pSize / pOpacity: how much pen pressure changes the size / opacity, 0 (off) to 100. */
+export interface BrushSettings { size: number; opacity: number; boil: BoilSetting; pSize: number; pOpacity: number }
 export type SettingsKey = BrushId | 'eraser';
 export type AllSettings = Record<SettingsKey, BrushSettings>;
 
@@ -26,13 +29,13 @@ const LABELS: Record<ToolId, string> = {
 };
 
 export const DEFAULT_SETTINGS: AllSettings = {
-  pencil: { size: 4, opacity: 1, boil: { type: 'boil', strength: 50 } },
-  pen: { size: 6, opacity: 1, boil: { type: 'boil', strength: 50 } },
-  marker: { size: 24, opacity: 0.6, boil: { type: 'boil', strength: 30 } },
-  crayon: { size: 16, opacity: 1, boil: { type: 'boil', strength: 50 } },
-  spray: { size: 40, opacity: 1, boil: { type: 'sparkle', strength: 50 } },
-  pixel: { size: 8, opacity: 1, boil: { type: 'boil', strength: 40 } },
-  eraser: { size: 30, opacity: 1, boil: { type: 'none', strength: 0 } },
+  pencil: { size: 4, opacity: 1, boil: { type: 'boil', strength: 50 }, pSize: 60, pOpacity: 40 },
+  pen: { size: 6, opacity: 1, boil: { type: 'boil', strength: 50 }, pSize: 60, pOpacity: 0 },
+  marker: { size: 24, opacity: 0.6, boil: { type: 'boil', strength: 30 }, pSize: 0, pOpacity: 0 },
+  crayon: { size: 16, opacity: 1, boil: { type: 'boil', strength: 50 }, pSize: 40, pOpacity: 30 },
+  spray: { size: 40, opacity: 1, boil: { type: 'sparkle', strength: 50 }, pSize: 0, pOpacity: 0 },
+  pixel: { size: 8, opacity: 1, boil: { type: 'boil', strength: 40 }, pSize: 0, pOpacity: 0 },
+  eraser: { size: 30, opacity: 1, boil: { type: 'none', strength: 0 }, pSize: 0, pOpacity: 0 },
 };
 
 export const isBrush = (t: ToolId): t is BrushId => (BRUSHES as string[]).includes(t);
@@ -67,6 +70,8 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null = safeStor
       size: typeof s.size === 'number' ? clampSize(s.size) : d.size,
       opacity: typeof s.opacity === 'number' ? clamp(s.opacity, 0.01, 1) : d.opacity,
       boil: validBoil(s.boil, d.boil),
+      pSize: typeof s.pSize === 'number' ? clamp(Math.round(s.pSize), 0, 100) : d.pSize,
+      pOpacity: typeof s.pOpacity === 'number' ? clamp(Math.round(s.pOpacity), 0, 100) : d.pOpacity,
     };
   }
   return out;
@@ -161,22 +166,27 @@ export function chips<T extends string>(options: T[], labels: Record<T, string>,
 
 const NO_ASSETS: AssetCache = { get: () => undefined };
 
-/** A small still (unboiled) sample squiggle of the brush, drawn with the real brush code. */
-function preview(brush: BrushId | 'eraser', s: BrushSettings, color: string): HTMLCanvasElement {
+/** A small still (unboiled) sample squiggle of the brush, drawn with the real brush code (W×H CSS px). */
+export function preview(brush: BrushId | 'eraser', s: BrushSettings, color: string, curve?: () => PressureCurve, W = 232, H = 56): HTMLCanvasElement {
   const dpr = window.devicePixelRatio || 1;
-  const W = 232, H = 56;
   const c = el('canvas', 'bp-preview');
   c.width = Math.round(W * dpr); c.height = Math.round(H * dpr);
   const draw = () => {
     const g = c.getContext('2d')!;
     g.clearRect(0, 0, c.width, c.height);
-    const size = Math.min(s.size, 44);
+    const size = Math.min(s.size, H - 12);
     const pts: number[] = [];
     for (let i = 0; i <= 40; i++) pts.push(24 + (i / 40) * (W - 48), H / 2 + Math.sin(i / 40 * Math.PI * 2) * Math.max(2, (H - size) / 2 - 4));
     const item: StrokeItem = {
       id: 'preview', kind: 'stroke', brush: brush === 'eraser' ? 'pen' : brush, color: brush === 'eraser' ? '#c9ccd6' : color,
       size, opacity: s.opacity, points: pts, boil: s.boil, seed: 7, transform: [dpr, 0, 0, dpr, 0, 0],
     };
+    if (curve && brush !== 'eraser') {
+      // a light-heavy-light press along the sample, so pressure settings show
+      const press = Array.from({ length: pts.length / 2 }, (_, i) => 0.08 + 0.92 * Math.sin((i / (pts.length / 2 - 1)) * Math.PI));
+      if (s.pSize > 0) item.w = press.map((v) => sizeFactor(curve(), v, s.pSize));
+      if (s.pOpacity > 0) item.a = press.map((v) => alphaFactor(curve(), v, s.pOpacity));
+    }
     drawItem(g as unknown as OffscreenCanvasRenderingContext2D, item, NO_ASSETS);
   };
   draw();
@@ -185,11 +195,11 @@ function preview(brush: BrushId | 'eraser', s: BrushSettings, color: string): HT
 }
 
 /** Settings popover body for a brush (size, opacity, boil type, strength) or the eraser (size only). */
-export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: string, onChange: () => void): HTMLElement {
+export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: string, onChange: () => void, pressure?: CurveHost): HTMLElement {
   const root = el('div', 'bp-panel');
   const head = el('div', 'bp-panel-title', LABELS[brush]);
   root.appendChild(head);
-  const pv = preview(brush, s, color) as HTMLCanvasElement & { redraw(): void };
+  const pv = preview(brush, s, color, pressure?.curve) as HTMLCanvasElement & { redraw(): void };
   root.appendChild(pv);
   const changed = () => { pv.redraw(); onChange(); };
 
@@ -216,7 +226,33 @@ export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: s
   strength.out.textContent = String(s.boil.strength);
   strength.row.classList.toggle('off', s.boil.type === 'none');
   root.appendChild(strength.row);
+  if (pressure) root.appendChild(pressureSection(brush, s, pressure, changed));
   return root;
+}
+
+/** Pen pressure: how much it changes size and opacity (per brush), and the curve (shared). Folded until opened. */
+export function pressureSection(brush: BrushId, s: BrushSettings, host: CurveHost, changed: () => void): HTMLElement {
+  const sec = el('details', 'bp-press');
+  const sum = el('summary', 'bp-press-sum');
+  const state = el('span', 'bp-press-state');
+  sum.append(el('span', '', 'Pen pressure'), state);
+  sec.appendChild(sum);
+  const show = () => {
+    const on = [s.pSize > 0 ? 'size' : '', s.pOpacity > 0 && brush !== 'pixel' ? 'opacity' : ''].filter(Boolean);
+    state.textContent = on.length ? on.join(' + ') : 'off';
+  };
+  const ps = slider('Size', 0, 100, s.pSize, (v) => { s.pSize = v; ps.out.textContent = v ? v + '%' : 'Off'; show(); changed(); });
+  ps.out.textContent = s.pSize ? s.pSize + '%' : 'Off';
+  sec.appendChild(ps.row);
+  if (brush !== 'pixel') {
+    const po = slider('Opacity', 0, 100, s.pOpacity, (v) => { s.pOpacity = v; po.out.textContent = v ? v + '%' : 'Off'; show(); changed(); });
+    po.out.textContent = s.pOpacity ? s.pOpacity + '%' : 'Off';
+    sec.appendChild(po.row);
+  }
+  sec.appendChild(el('div', 'bp-row-label bp-sub', 'Curve (all brushes)'));
+  sec.appendChild(curveEditor(host, changed));
+  show();
+  return sec;
 }
 
 export const SHAPE_LABELS: Record<ShapeKind, string> = { line: 'Line', rect: 'Rect', ellipse: 'Ellipse' };

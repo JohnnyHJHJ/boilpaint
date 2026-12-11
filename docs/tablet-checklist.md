@@ -49,6 +49,14 @@ The app lives at https://johnnyhjhj.github.io/boilpaint/
 - [ ] Change the strength. Set **Moves** and check that the grain shifts with the boil; **Still** keeps it fixed.
 - [ ] The eyedropper still picks the true color, not the paper-tinted one.
 
+## 4d. Studio layout, pressure, colors
+- [ ] Tap the **studio** button (top left, the panel icon). Tools, brushes and settings show on the left; color wheel, color sets, recent colors and layers on the right.
+- [ ] Drag a sidebar's inner edge to make it wider or narrower; tap **‹ / ›** to fold it to a tab, and the tab to bring it back. Tap a section title to fold it. Close and reopen the app: it stays the same.
+- [ ] Swap sides (left-handed): the sidebars swap too.
+- [ ] **Pen pressure:** draw light-to-heavy with the Pen. It thickens as you press. Turn up **Opacity** under Pen pressure: light touches are see-through. Drag the curve dot (or tap Soft / Even / Firm) and feel the difference.
+- [ ] **Colors:** drag on the wheel's ring and square. Switch color sets with ‹ › or the name. The little swatch behind the current one goes back to the color before.
+- [ ] **Onion skin while drawing:** on frame 2 of an animation, draw. The red onion skin of frame 1 stays visible the whole time.
+
 ## 5. Updates
 When I improve the app, you get the new version like this:
 - [ ] Close the app fully (swipe it away from recent apps) and reopen it while online. It updates in the background; the new version shows on the next open, so close it fully and reopen it once more to see the change.

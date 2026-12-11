@@ -69,6 +69,13 @@ function rangeRow(label: string, min: number, max: number, value: number, show: 
 
 /** Opens the panel; the returned function re-reads the project (call it when the project changes from outside). */
 export function openLayersPanel(anchor: HTMLElement, ctx: LayersCtx): () => void {
+  const { box, refresh } = buildLayersPanel(ctx);
+  ctx.popover.open(anchor, box, 'below');
+  return refresh;
+}
+
+/** The layers list and its buttons; `refresh` redraws it after the project changed elsewhere. */
+export function buildLayersPanel(ctx: LayersCtx): { box: HTMLElement; refresh(): void } {
   const box = el('div', 'bp-panel bp-layers');
   box.appendChild(el('div', 'bp-panel-title', 'Layers'));
   const list = el('div', 'bp-lay-list');
@@ -262,6 +269,5 @@ export function openLayersPanel(anchor: HTMLElement, ctx: LayersCtx): () => void
   }
 
   render();
-  ctx.popover.open(anchor, box, 'below');
-  return () => { if (box.isConnected && !list.querySelector('.bp-lay-input')) render(); };
+  return { box, refresh: () => { if (box.isConnected && !list.querySelector('.bp-lay-input')) render(); } };
 }

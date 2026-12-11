@@ -135,11 +135,11 @@ function strokePath(ctx: Ctx, pts: number[], size: number, smooth: boolean): voi
   ctx.stroke();
 }
 
-/** Calls cb at the start and then every `step` px along the polyline. */
-function walk(pts: number[], step: number, cb: (x: number, y: number) => void): void {
+/** Calls cb at the start and then every `step` px along the polyline; (i, t): between point i-1 and i, t of the way. */
+function walk(pts: number[], step: number, cb: (x: number, y: number, i: number, t: number) => void): void {
   const n = pts.length / 2;
   if (n === 0) return;
-  cb(pts[0], pts[1]);
+  cb(pts[0], pts[1], 0, 1);
   let carry = 0;
   for (let i = 1; i < n; i++) {
     const x0 = pts[i * 2 - 2], y0 = pts[i * 2 - 1], x1 = pts[i * 2], y1 = pts[i * 2 + 1];
@@ -148,14 +148,75 @@ function walk(pts: number[], step: number, cb: (x: number, y: number) => void): 
     let d = step - carry;
     while (d <= len) {
       const t = d / len;
-      cb(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+      cb(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, i, t);
       d += step;
     }
     carry = len - (d - step);
   }
 }
 
-function drawPen(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, smooth: boolean): void {
+/** Per-point pressure factors: w for size, a for opacity (either may be absent). */
+export interface Press { w?: number[]; a?: number[] }
+const hasPress = (pr: Press | undefined): pr is Press => !!pr && (!!pr.w?.length || !!pr.a?.length);
+/** The factor at point i (1 when there is none). */
+const at = (f: number[] | undefined, i: number) => { const v = f?.[i]; return typeof v === 'number' && v > 0 ? Math.min(1, v) : 1; };
+/** The factor between point i-1 and i, t of the way. */
+const lerpAt = (f: number[] | undefined, i: number, t: number) => (f ? at(f, i - 1) + (at(f, i) - at(f, i - 1)) * t : 1);
+
+/** A capsule from (x0,y0, radius r0) to (x1,y1, radius r1), all wound the same way so overlaps never cancel. */
+function capsule(ctx: Ctx, x0: number, y0: number, r0: number, x1: number, y1: number, r1: number): void {
+  ctx.moveTo(x0 + r0, y0);
+  ctx.arc(x0, y0, r0, 0, Math.PI * 2);
+  ctx.moveTo(x1 + r1, y1);
+  ctx.arc(x1, y1, r1, 0, Math.PI * 2);
+  const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);
+  if (len < 1e-6) return;
+  const nx = -dy / len, ny = dx / len;
+  const q = [x0 + nx * r0, y0 + ny * r0, x1 + nx * r1, y1 + ny * r1, x1 - nx * r1, y1 - ny * r1, x0 - nx * r0, y0 - ny * r0];
+  let area = 0;
+  for (let k = 0; k < 8; k += 2) area += q[k] * q[(k + 3) % 8] - q[(k + 2) % 8] * q[k + 1];
+  if (area < 0) for (let k = 0; k < 4; k += 2) { // reverse to match the arcs' direction
+    const j = 6 - k;
+    [q[k], q[j]] = [q[j], q[k]]; [q[k + 1], q[j + 1]] = [q[j + 1], q[k + 1]];
+  }
+  ctx.moveTo(q[0], q[1]);
+  ctx.lineTo(q[2], q[3]); ctx.lineTo(q[4], q[5]); ctx.lineTo(q[6], q[7]);
+  ctx.closePath();
+}
+
+/**
+ * A stroke whose width and opacity change from point to point, as capsules between neighbouring points, in the
+ * current fillStyle. Opacity changes are drawn so each piece replaces what is under it ('copy' inside its own shape)
+ * instead of piling up, so the joins never darken. `ctx` must be a layer of its own (a scratch or the live preview).
+ */
+export function pressurePath(ctx: Ctx, pts: number[], size: number, pr: Press): void {
+  const n = pts.length / 2;
+  if (n === 0) return;
+  const r = (i: number) => Math.max(size * at(pr.w, i), 0.5) / 2;
+  const varyAlpha = !!pr.a?.length;
+  const piece = (i: number) => { // capsule from point i-1 (or i itself, for the first) to point i
+    const j = Math.max(0, i - 1);
+    ctx.beginPath();
+    capsule(ctx, pts[j * 2], pts[j * 2 + 1], r(j), pts[i * 2], pts[i * 2 + 1], r(i));
+    if (!varyAlpha) { ctx.fill('nonzero'); return; }
+    ctx.save();
+    ctx.clip('nonzero');
+    ctx.globalAlpha = at(pr.a, i);
+    ctx.globalCompositeOperation = 'copy';
+    const pad = Math.max(r(i), r(j)) + 2;
+    const x0 = Math.min(pts[j * 2], pts[i * 2]) - pad, y0 = Math.min(pts[j * 2 + 1], pts[i * 2 + 1]) - pad;
+    ctx.fillRect(x0, y0, Math.abs(pts[i * 2] - pts[j * 2]) + pad * 2, Math.abs(pts[i * 2 + 1] - pts[j * 2 + 1]) + pad * 2);
+    ctx.restore();
+  };
+  if (n === 1) { piece(0); return; }
+  for (let i = 1; i < n; i++) piece(i);
+}
+
+function drawPen(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, smooth: boolean, pr?: Press): void {
+  if (hasPress(pr)) {
+    layered(ctx, pointsBounds(pts, size / 2 + 2), opacity, (s) => { s.fillStyle = color; pressurePath(s, pts, size, pr); });
+    return;
+  }
   ctx.globalAlpha = opacity;
   ctx.strokeStyle = color;
   ctx.fillStyle = color;
@@ -182,22 +243,32 @@ export function applyPencilGrain(s: Ctx, seed: number, x0: number, y0: number, x
   s.restore();
 }
 
-function drawPencil(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number, smooth: boolean): void {
+function drawPencil(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number, smooth: boolean, pr?: Press): void {
   layered(ctx, pointsBounds(pts, size / 2 + 2), opacity,
     (s) => {
-      s.globalAlpha = PENCIL_ALPHA;
       s.strokeStyle = color;
       s.fillStyle = color;
+      if (hasPress(pr)) { pressurePath(s, pts, size, pr); return; } // the grain alpha is applied in the mask below
+      s.globalAlpha = PENCIL_ALPHA;
       strokePath(s, pts, size, smooth);
     },
-    (s, b) => applyPencilGrain(s, seed, b[0], b[1], b[2], b[3]));
+    (s, b) => {
+      applyPencilGrain(s, seed, b[0], b[1], b[2], b[3]);
+      if (hasPress(pr)) { // same overall ink as the plain pencil
+        s.globalCompositeOperation = 'destination-in';
+        s.fillStyle = `rgba(0,0,0,${PENCIL_ALPHA})`;
+        s.fillRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
+        s.globalCompositeOperation = 'source-over';
+      }
+    });
 }
 
-function drawMarker(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, smooth: boolean): void {
+function drawMarker(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, smooth: boolean, pr?: Press): void {
   layered(ctx, pointsBounds(pts, size / 2 + 2), opacity, (s) => {
     s.strokeStyle = color;
     s.fillStyle = color;
-    strokePath(s, pts, size, smooth);
+    if (hasPress(pr)) pressurePath(s, pts, size, pr);
+    else strokePath(s, pts, size, smooth);
   });
 }
 
@@ -234,7 +305,7 @@ function crayonVariants(color: string, size: number, side: number): OffscreenCan
   return variants;
 }
 
-function drawCrayon(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number): void {
+function drawCrayon(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number, pr?: Press): void {
   const rnd = mulberry32(seed);
   const side = Math.max(2, Math.ceil(size) + 2);
   const variants = crayonVariants(color, size, side);
@@ -242,19 +313,30 @@ function drawCrayon(ctx: Ctx, pts: number[], color: string, size: number, opacit
   for (let i = 0; i < CRAYON_VARIANTS * 2; i++) rnd();
   ctx.globalAlpha = opacity;
   const step = Math.max(size * 0.25, 0.5);
-  walk(pts, step, (x, y) => {
+  if (!hasPress(pr)) {
+    walk(pts, step, (x, y) => {
+      const v = variants[Math.floor(rnd() * variants.length)];
+      ctx.drawImage(v, x - side / 2, y - side / 2);
+    });
+    return;
+  }
+  walk(pts, step, (x, y, i, t) => {
     const v = variants[Math.floor(rnd() * variants.length)];
-    ctx.drawImage(v, x - side / 2, y - side / 2);
+    const d = side * lerpAt(pr.w, i, t);
+    ctx.globalAlpha = opacity * lerpAt(pr.a, i, t);
+    ctx.drawImage(v, x - d / 2, y - d / 2, d, d);
   });
 }
 
-function drawSpray(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number): void {
+function drawSpray(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number, pr?: Press): void {
   const rnd = mulberry32(seed);
-  const perStep = size * size * 0.02;
-  const r = size / 2;
   ctx.globalAlpha = opacity;
   ctx.fillStyle = color;
-  walk(pts, 4, (x, y) => {
+  walk(pts, 4, (x, y, i, t) => {
+    const f = pr?.w ? lerpAt(pr.w, i, t) : 1;
+    if (pr?.a) ctx.globalAlpha = opacity * lerpAt(pr.a, i, t);
+    const perStep = size * size * 0.02 * f * f;
+    const r = (size / 2) * f;
     let count = Math.floor(perStep);
     if (rnd() < perStep - count) count++;
     for (let i = 0; i < count; i++) {
@@ -264,9 +346,10 @@ function drawSpray(ctx: Ctx, pts: number[], color: string, size: number, opacity
   });
 }
 
-function drawPixel(ctx: Ctx, pts: number[], color: string, size: number, opacity: number): void {
-  const s = Math.max(1, Math.round(size));
-  const off = Math.floor(s / 2);
+/** Pixel strokes follow pressure in size only: pixel art keeps solid color. */
+function drawPixel(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, w?: number[]): void {
+  const sizeAt = (i: number) => Math.max(1, Math.round(size * at(w, i)));
+  let s = sizeAt(0), off = Math.floor(s / 2);
   // Opaque stamps in a scratch layer, composited once with opacity, so overlapping stamps never blotch.
   layered(ctx, pointsBounds(pts, s + 2), opacity, (g) => {
     g.imageSmoothingEnabled = false;
@@ -278,6 +361,7 @@ function drawPixel(ctx: Ctx, pts: number[], color: string, size: number, opacity
     put(px, py);
     for (let i = 1; i < n; i++) {
       const qx = Math.round(pts[i * 2]), qy = Math.round(pts[i * 2 + 1]);
+      if (w) { s = sizeAt(i); off = Math.floor(s / 2); }
       // Bresenham from (px,py) to (qx,qy); the start was already stamped.
       const dx = Math.abs(qx - px), dy = -Math.abs(qy - py);
       const sx = px < qx ? 1 : -1, sy = py < qy ? 1 : -1;
@@ -294,15 +378,15 @@ function drawPixel(ctx: Ctx, pts: number[], color: string, size: number, opacity
 }
 
 function drawBrush(
-  ctx: Ctx, brush: BrushId, pts: number[], color: string, size: number, opacity: number, seed: number, smooth: boolean,
+  ctx: Ctx, brush: BrushId, pts: number[], color: string, size: number, opacity: number, seed: number, smooth: boolean, pr?: Press,
 ): void {
   switch (brush) {
-    case 'pen': drawPen(ctx, pts, color, size, opacity, smooth); break;
-    case 'pencil': drawPencil(ctx, pts, color, size, opacity, seed, smooth); break;
-    case 'marker': drawMarker(ctx, pts, color, size, opacity, smooth); break;
-    case 'crayon': drawCrayon(ctx, pts, color, size, opacity, seed); break;
-    case 'spray': drawSpray(ctx, pts, color, size, opacity, seed); break;
-    case 'pixel': drawPixel(ctx, pts, color, size, opacity); break;
+    case 'pen': drawPen(ctx, pts, color, size, opacity, smooth, pr); break;
+    case 'pencil': drawPencil(ctx, pts, color, size, opacity, seed, smooth, pr); break;
+    case 'marker': drawMarker(ctx, pts, color, size, opacity, smooth, pr); break;
+    case 'crayon': drawCrayon(ctx, pts, color, size, opacity, seed, pr); break;
+    case 'spray': drawSpray(ctx, pts, color, size, opacity, seed, pr); break;
+    case 'pixel': drawPixel(ctx, pts, color, size, opacity, pr?.w?.length ? pr.w : undefined); break;
   }
 }
 
@@ -348,7 +432,7 @@ export function drawItem(ctx: OffscreenCanvasRenderingContext2D, it: Item, asset
   ctx.setTransform(t[0], t[1], t[2], t[3], isPixel ? Math.round(t[4]) : t[4], isPixel ? Math.round(t[5]) : t[5]);
   switch (it.kind) {
     case 'stroke':
-      drawBrush(ctx, it.brush, it.points, it.color, it.size, it.opacity, it.seed, true);
+      drawBrush(ctx, it.brush, it.points, it.color, it.size, it.opacity, it.seed, true, it.w || it.a ? { w: it.w, a: it.a } : undefined);
       break;
     case 'shape':
       drawBrush(ctx, it.brush, shapePoints(it.shape, it.a, it.b), it.color, it.size, it.opacity, it.seed, it.shape !== 'rect');

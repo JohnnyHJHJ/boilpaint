@@ -1,4 +1,4 @@
-import { PENCIL_ALPHA, applyPencilGrain, drawItem, type AssetCache } from '../render/brushes';
+import { PENCIL_ALPHA, applyPencilGrain, drawItem, pressurePath, type AssetCache } from '../render/brushes';
 import type { Mat2D, StrokeItem } from '../model/types';
 
 type Ctx = OffscreenCanvasRenderingContext2D;
@@ -35,7 +35,7 @@ export class LiveStroke {
     return b === 'pen' || b === 'marker' || b === 'pencil' || b === 'pixel';
   }
 
-  /** Draw the preview onto `out` (cleared first) through view matrix `vm`. */
+  /** Draw the preview onto `out` through view matrix `vm`. It draws on top of what is there (the onion skin). */
   render(out: Ctx, vm: Mat2D, predicted: number[]): void {
     const W = out.canvas.width, H = out.canvas.height;
     const key = `${W}x${H}:${vm.join(',')}`;
@@ -44,18 +44,21 @@ export class LiveStroke {
     const n = pts.length / 2;
     if (n > this.drawn) {
       const from = Math.max(0, this.drawn - 1);
-      this.drawSegment(pts.slice(from * 2), vm);
+      this.drawSegment(pts.slice(from * 2), from, vm);
       this.drawn = n;
     }
 
+    out.save();
     out.setTransform(1, 0, 0, 1, 0, 0);
     out.globalAlpha = 1;
     out.globalCompositeOperation = 'source-over';
-    out.clearRect(0, 0, W, H);
     this.blit(out);
+    out.restore();
 
     if (predicted.length && n > 0) {
-      const tail: StrokeItem = { ...this.look, points: [pts[n * 2 - 2], pts[n * 2 - 1], ...predicted], transform: vm };
+      const m = predicted.length / 2 + 1;
+      const last = (f: number[] | undefined) => (f ? new Array(m).fill(f[n - 1] ?? 1) : undefined);
+      const tail: StrokeItem = { ...this.look, points: [pts[n * 2 - 2], pts[n * 2 - 1], ...predicted], w: last(this.look.w), a: last(this.look.a), transform: vm };
       drawItem(out, tail, this.assets);
     }
   }
@@ -73,14 +76,25 @@ export class LiveStroke {
     this.box = [Infinity, Infinity, -Infinity, -Infinity];
   }
 
-  private drawSegment(points: number[], vm: Mat2D): void {
+  private drawSegment(points: number[], from: number, vm: Mat2D): void {
     const L = this.look;
-    const seg: StrokeItem = this.accumulatesOpaque
-      // pixel keeps its square stamps; pen, marker and pencil all share the round stroked path
-      ? { ...L, brush: L.brush === 'pixel' ? 'pixel' : 'pen', opacity: 1, points, transform: vm }
-      // spray: vary the seed per segment so segments don't repeat the same speckle pattern
-      : { ...L, points, seed: L.brush === 'spray' ? (L.seed + this.segments * 0x9e3779b9) >>> 0 : L.seed, transform: vm };
-    drawItem(this.pctx, seg, this.assets);
+    const end = from + points.length / 2;
+    const w = L.w?.slice(from, end), a = L.a?.slice(from, end);
+    if (a?.length && this.accumulatesOpaque && L.brush !== 'pixel') {
+      // Opacity follows pressure: each piece replaces what's under it right in the prefix, so joins never darken.
+      this.pctx.save();
+      this.pctx.setTransform(...vm);
+      this.pctx.fillStyle = L.color;
+      pressurePath(this.pctx, points, L.size, { w, a });
+      this.pctx.restore();
+    } else {
+      const seg: StrokeItem = this.accumulatesOpaque
+        // pixel keeps its square stamps; pen, marker and pencil all share the round stroked path
+        ? { ...L, brush: L.brush === 'pixel' ? 'pixel' : 'pen', opacity: 1, points, transform: vm, w, a: undefined }
+        // spray: vary the seed per segment so segments don't repeat the same speckle pattern
+        : { ...L, points, seed: L.brush === 'spray' ? (L.seed + this.segments * 0x9e3779b9) >>> 0 : L.seed, transform: vm, w, a };
+      drawItem(this.pctx, seg, this.assets);
+    }
     this.segments++;
 
     const scale = Math.hypot(vm[0], vm[1]);

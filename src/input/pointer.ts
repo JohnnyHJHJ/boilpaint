@@ -32,9 +32,10 @@ export function routePointer(
 export interface PenTrackerOpts {
   toCanvas(x: number, y: number): [number, number];
   isEraserTool(): boolean;
-  onStrokeStart(p: { x: number; y: number; route: 'draw' | 'erase' }): void;
-  /** points: flat canvas coords (coalesced). predicted: flat canvas coords, preview only. */
-  onStrokeMove(points: number[], predicted: number[]): void;
+  /** pressure: 0..1 from a pen; 1 for a mouse (no pressure). */
+  onStrokeStart(p: { x: number; y: number; route: 'draw' | 'erase'; pressure: number }): void;
+  /** points: flat canvas coords (coalesced). predicted: flat canvas coords, preview only. pressures: one per point. */
+  onStrokeMove(points: number[], predicted: number[], pressures: number[]): void;
   onStrokeEnd(): void;
   onStrokeCancel(): void;
   onTouch(kind: 'down' | 'move' | 'up' | 'cancel', id: number, x: number, y: number, t: number): void;
@@ -44,6 +45,12 @@ export interface PenTrackerOpts {
   onHover?(x: number, y: number): void;
   /** The hovering pen or mouse left the drawing area. */
   onHoverEnd?(): void;
+}
+
+/** A pen's pressure (0..1); a mouse or a pen that reports none counts as full pressure. */
+export function penPressure(e: { pointerType: string; pressure: number }): number {
+  if (e.pointerType !== 'pen' || !(e.pressure > 0)) return 1;
+  return Math.min(1, e.pressure);
 }
 
 export class PenTracker {
@@ -109,7 +116,7 @@ export class PenTracker {
     this.strokeId = e.pointerId;
     this.strokeRoute = r;
     const [x, y] = this.opts.toCanvas(e.clientX, e.clientY);
-    this.opts.onStrokeStart({ x, y, route: r });
+    this.opts.onStrokeStart({ x, y, route: r, pressure: penPressure(e) });
   }
 
   private onStrokeMove = (e: PointerEvent): void => {
@@ -129,10 +136,10 @@ export class PenTracker {
       this.begin(e, r);
       return;
     }
-    const pts = this.flat(e.getCoalescedEvents?.() ?? []);
-    const points = pts.length ? pts : this.flat([e]);
+    const co = e.getCoalescedEvents?.() ?? [];
+    const evs = co.length ? co : [e];
     const predicted = this.flat(e.getPredictedEvents?.() ?? []);
-    this.opts.onStrokeMove(points, predicted);
+    this.opts.onStrokeMove(this.flat(evs), predicted, evs.map(penPressure));
   };
 
   private onHoverMove = (e: PointerEvent): void => {

@@ -22,20 +22,26 @@ describe('brush settings', () => {
   test('defaults per brush', () => {
     const s = loadSettings(mem(null));
     expect(s).toEqual(DEFAULT_SETTINGS);
-    expect(s.marker).toEqual({ size: 24, opacity: 0.6, boil: { type: 'boil', strength: 30 } });
+    expect(s.marker).toEqual({ size: 24, opacity: 0.6, boil: { type: 'boil', strength: 30 }, pSize: 0, pOpacity: 0 });
     expect(s.pixel.boil).toEqual({ type: 'boil', strength: 40 });
     expect(s.spray.boil).toEqual({ type: 'sparkle', strength: 50 });
     expect(s.eraser.size).toBe(30);
   });
   test('saved values are clamped and bad ones fall back', () => {
     const s = loadSettings(mem(JSON.stringify({ pen: { size: 999, opacity: 0.5, boil: { type: 'glow', strength: 70 } }, pencil: { boil: { type: 'wobble' } } })));
-    expect(s.pen).toEqual({ size: 200, opacity: 0.5, boil: { type: 'glow', strength: 70 } });
+    expect(s.pen).toEqual({ size: 200, opacity: 0.5, boil: { type: 'glow', strength: 70 }, pSize: 60, pOpacity: 0 });
     expect(s.pencil.boil).toEqual(DEFAULT_SETTINGS.pencil.boil);
   });
   test('strength goes up to 300 and new boil types load', () => {
     const s = loadSettings(mem(JSON.stringify({ pen: { boil: { type: 'wiggle', strength: 999 } }, pencil: { boil: { type: 'echo', strength: 250 } } })));
     expect(s.pen.boil).toEqual({ type: 'wiggle', strength: 300 });
     expect(s.pencil.boil).toEqual({ type: 'echo', strength: 250 });
+  });
+  test('pressure amounts load clamped, and default when missing', () => {
+    const s = loadSettings(mem(JSON.stringify({ pen: { pSize: 150, pOpacity: -4 }, marker: { pSize: 33.4 } })));
+    expect([s.pen.pSize, s.pen.pOpacity]).toEqual([100, 0]);
+    expect(s.marker.pSize).toBe(33);
+    expect(s.pencil.pSize).toBe(DEFAULT_SETTINGS.pencil.pSize);
   });
   test('corrupt storage gives defaults', () => {
     expect(loadSettings(mem('{nope'))).toEqual(DEFAULT_SETTINGS);

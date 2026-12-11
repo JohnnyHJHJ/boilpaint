@@ -1,0 +1,362 @@
+import type { BrushId } from '../model/types';
+import { colorWheel } from './color-wheel';
+import { ICONS } from './icons';
+import { buildLayersPanel, type LayersCtx } from './layers-panel';
+import { colorSetView } from './palette-panel';
+import type { CurveHost } from './pressure-ui';
+import {
+  BRUSHES, BRUSH_LABELS, SHAPE_LABELS, brushPanel, el, iconButton, isBrush, preview, safeStorage, toolLabel,
+  type AllSettings, type SettingsKey, type ShapeKind, type ToolId,
+} from './tools';
+
+/**
+ * The studio layout: two sidebars, like a desktop paint program but kept simple.
+ *
+ * Left: a column of tools, then the brushes of that tool (each with a sample stroke), then every setting of the
+ * brush in use: size, opacity, boil, pen pressure and its curve. Right: a color wheel, the color sets, recent colors
+ * and the layers. Sidebars can be dragged wider or narrower by their inner edge, or folded to a thin tab; every
+ * section folds by its title. All of it is remembered.
+ */
+export interface StudioHost {
+  tool(): ToolId;
+  lastBrush(): BrushId;
+  shapeKind(): ShapeKind;
+  setTool(t: ToolId): void;
+  /** Use this brush for fills and shapes without leaving the current tool. */
+  setBrushKeepTool(b: BrushId): void;
+  setShape(k: ShapeKind): void;
+  settings: AllSettings;
+  settingsChanged(): void;
+  color(): string;
+  setColor(c: string): void;
+  recent(): string[];
+  curve: CurveHost;
+  layers: LayersCtx;
+  /** The sidebars changed size or folded: the canvas may refit. */
+  layoutChanged(): void;
+}
+
+export interface Studio {
+  left: HTMLElement;
+  right: HTMLElement;
+  /** The tool, brush or its settings changed somewhere else. */
+  refreshTool(): void;
+  refreshColor(): void;
+  refreshLayers(): void;
+  /** Re-apply sizes and fold arrows (after left/right swap). */
+  relayout(): void;
+  dispose(): void;
+}
+
+export const STUDIO_KEY = 'boilpaint.studio.v1';
+const MIN_W = 200, MAX_W = 440;
+
+interface Saved { left: number; right: number; leftFolded: boolean; rightFolded: boolean; closed: string[]; listH: number }
+const DEFAULTS: Saved = { left: 300, right: 270, leftFolded: false, rightFolded: false, closed: [], listH: 200 };
+
+function load(): Saved {
+  try {
+    const s = JSON.parse(safeStorage()?.getItem(STUDIO_KEY) ?? 'null') as Partial<Saved> | null;
+    if (!s) return { ...DEFAULTS };
+    const w = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(MAX_W, Math.max(MIN_W, v)) : d);
+    return {
+      left: w(s.left, DEFAULTS.left), right: w(s.right, DEFAULTS.right),
+      leftFolded: s.leftFolded === true, rightFolded: s.rightFolded === true,
+      closed: Array.isArray(s.closed) ? s.closed.filter((x): x is string => typeof x === 'string') : [],
+      listH: typeof s.listH === 'number' && Number.isFinite(s.listH) ? Math.min(600, Math.max(80, s.listH)) : DEFAULTS.listH,
+    };
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+
+const TOOLS: Array<{ id: ToolId | 'brush'; label: string }> = [
+  { id: 'brush', label: 'Brushes' }, { id: 'eraser', label: 'Eraser' }, { id: 'fill', label: 'Fill' },
+  { id: 'lasso', label: 'Lasso fill' }, { id: 'eyedropper', label: 'Eyedropper' }, { id: 'shape', label: 'Shapes' },
+  { id: 'select', label: 'Select' },
+];
+
+export function buildStudio(host: StudioHost): Studio {
+  const saved = load();
+  const persist = () => { try { safeStorage()?.setItem(STUDIO_KEY, JSON.stringify(saved)); } catch { /* ignore */ } };
+
+  // ---------- frame: sidebar, fold tab, resize grip, foldable sections ----------
+  function sidebar(side: 'left' | 'right', title: string): { root: HTMLElement; body: HTMLElement; apply(): void } {
+    const root = el('aside', `bp-side bp-side-${side}`);
+    const head = el('div', 'bp-side-head');
+    head.appendChild(el('span', 'bp-side-title', title));
+    const fold = el('button', 'bp-side-fold');
+    fold.type = 'button';
+    head.appendChild(fold);
+    const body = el('div', 'bp-side-body');
+    const grip = el('div', 'bp-side-grip');
+    grip.title = 'Drag to resize';
+    const tab = el('button', 'bp-side-tab');
+    tab.type = 'button';
+    tab.title = `Show ${title.toLowerCase()}`;
+    tab.setAttribute('aria-label', `Show ${title.toLowerCase()}`);
+    root.append(head, body, grip, tab);
+    const foldedKey = side === 'left' ? 'leftFolded' : 'rightFolded';
+    const apply = () => {
+      const folded = saved[foldedKey];
+      root.classList.toggle('folded', folded);
+      root.style.width = folded ? '' : saved[side] + 'px';
+      const onLeft = (side === 'left') !== !!root.parentElement?.classList.contains('bp-lefty'); // left-handed swaps the bars
+      fold.textContent = onLeft ? '‹' : '›';
+      fold.title = `Hide ${title.toLowerCase()}`;
+      fold.setAttribute('aria-label', fold.title);
+      tab.textContent = title;
+    };
+    const setFolded = (v: boolean) => { saved[foldedKey] = v; persist(); apply(); host.layoutChanged(); };
+    fold.addEventListener('click', () => setFolded(true));
+    tab.addEventListener('click', () => setFolded(false));
+
+    // Drag the inner edge. Which way is "wider" depends on the side the bar is on (left-handed swaps them).
+    grip.style.touchAction = 'none';
+    let start: { x: number; w: number; dir: number } | null = null;
+    grip.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const r = root.getBoundingClientRect();
+      const onLeftEdge = r.left + r.width / 2 > window.innerWidth / 2; // bar on the right: grip on its left edge
+      start = { x: e.clientX, w: saved[side], dir: onLeftEdge ? -1 : 1 };
+      grip.classList.add('on');
+      try { grip.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    });
+    grip.addEventListener('pointermove', (e) => {
+      if (!start) return;
+      saved[side] = Math.round(Math.min(MAX_W, Math.max(MIN_W, start.w + (e.clientX - start.x) * start.dir)));
+      apply();
+      host.layoutChanged();
+    });
+    const end = () => { if (!start) return; start = null; grip.classList.remove('on'); persist(); };
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+    return { root, body, apply };
+  }
+
+  function section(id: string, title: string, content: HTMLElement, extraHead?: HTMLElement): HTMLElement {
+    const sec = el('section', 'bp-sec');
+    sec.dataset.sec = id;
+    const head = el('button', 'bp-sec-head');
+    head.type = 'button';
+    head.append(el('span', 'bp-sec-caret'), el('span', 'bp-sec-title', title));
+    const top = el('div', 'bp-sec-top');
+    top.appendChild(head);
+    if (extraHead) top.appendChild(extraHead);
+    const body = el('div', 'bp-sec-body');
+    body.appendChild(content);
+    sec.append(top, body);
+    const apply = () => sec.classList.toggle('closed', saved.closed.includes(id));
+    head.addEventListener('click', () => {
+      saved.closed = saved.closed.includes(id) ? saved.closed.filter((x) => x !== id) : [...saved.closed, id];
+      persist();
+      apply();
+    });
+    apply();
+    return sec;
+  }
+
+  // ---------- left: tools, brushes, settings ----------
+  const L = sidebar('left', 'Tools');
+  const toolCol = el('div', 'bp-side-tools');
+  const toolBtns = new Map<string, HTMLButtonElement>();
+  for (const t of TOOLS) {
+    const b = iconButton(t.id === 'brush' ? host.lastBrush() : t.id, t.label, 'bp-stool');
+    b.dataset.tool = t.id;
+    b.addEventListener('click', () => host.setTool(t.id === 'brush' ? host.lastBrush() : t.id));
+    toolBtns.set(t.id, b);
+    toolCol.appendChild(b);
+  }
+  const panels = el('div', 'bp-side-panels');
+  const listBox = el('div', 'bp-sub-list');
+  const listWrap = el('div', 'bp-sub-wrap');
+  const splitter = el('div', 'bp-sub-split');
+  splitter.title = 'Drag to resize';
+  listWrap.append(listBox, splitter);
+  const listTitle = el('span');
+  const subSec = section('sub', 'Brushes', listWrap);
+  subSec.querySelector('.bp-sec-title')!.replaceChildren(listTitle);
+  const propBox = el('div', 'bp-prop');
+  const propTitle = el('span');
+  const propSec = section('prop', 'Settings', propBox);
+  propSec.querySelector('.bp-sec-title')!.replaceChildren(propTitle);
+  panels.append(subSec, propSec);
+  const leftInner = el('div', 'bp-side-split');
+  leftInner.append(toolCol, panels);
+  L.body.appendChild(leftInner);
+
+  // the brush list's height is dragged at its bottom edge
+  listBox.style.maxHeight = saved.listH + 'px';
+  splitter.style.touchAction = 'none';
+  let listDrag: { y: number; h: number } | null = null;
+  splitter.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    listDrag = { y: e.clientY, h: listBox.getBoundingClientRect().height };
+    try { splitter.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  });
+  splitter.addEventListener('pointermove', (e) => {
+    if (!listDrag) return;
+    saved.listH = Math.round(Math.min(600, Math.max(80, listDrag.h + e.clientY - listDrag.y)));
+    listBox.style.maxHeight = saved.listH + 'px';
+  });
+  const endList = () => { if (listDrag) { listDrag = null; persist(); } };
+  splitter.addEventListener('pointerup', endList);
+  splitter.addEventListener('pointercancel', endList);
+
+  /** Which brush the settings belong to: the eraser, the brush in use, or the brush that fills and shapes borrow. */
+  const settingsKey = (): SettingsKey | null => {
+    const t = host.tool();
+    if (t === 'eraser') return 'eraser';
+    if (isBrush(t) || t === 'shape' || t === 'fill' || t === 'lasso') return host.lastBrush();
+    return null;
+  };
+
+  // A slider in the settings may be mid-drag: never rebuild under the pen.
+  let interacting = false;
+  propBox.addEventListener('pointerdown', () => { interacting = true; });
+  const stopInteract = () => { if (interacting) { interacting = false; if (pendingProp) renderProp(); } };
+  window.addEventListener('pointerup', stopInteract);
+  window.addEventListener('pointercancel', stopInteract);
+  let pendingProp = false;
+  let propKey = '', propSize = -1, listKey = '';
+
+  function renderList(): void {
+    const t = host.tool(), b = host.lastBrush();
+    const key = `${t}|${b}|${host.shapeKind()}|${host.color()}`;
+    if (key === listKey) return;
+    listKey = key;
+    listBox.replaceChildren();
+    const brushRow = (br: BrushId, keepTool: boolean) => {
+      const row = el('button', 'bp-subrow');
+      row.type = 'button';
+      row.dataset.brush = br;
+      row.classList.toggle('on', br === b && (keepTool || isBrush(t)));
+      const pv = preview(br, host.settings[br], host.color(), host.curve.curve, 190, 38);
+      row.append(pv, el('span', 'bp-sub-name', BRUSH_LABELS[br]));
+      row.addEventListener('click', () => (keepTool ? host.setBrushKeepTool(br) : host.setTool(br)));
+      return row;
+    };
+    const note = (text: string) => listBox.appendChild(el('p', 'bp-note bp-sub-note', text));
+    if (isBrush(t)) {
+      listTitle.textContent = 'Brushes';
+      for (const br of BRUSHES) listBox.appendChild(brushRow(br, false));
+    } else if (t === 'eraser') {
+      listTitle.textContent = 'Eraser';
+      note('Rubs out ink on the layer you are on. The pen’s side button erases with any tool.');
+    } else if (t === 'shape') {
+      listTitle.textContent = 'Shapes';
+      const kinds = el('div', 'bp-sub-kinds');
+      for (const k of ['line', 'rect', 'ellipse'] as ShapeKind[]) {
+        const c = el('button', 'bp-chip', SHAPE_LABELS[k]);
+        c.type = 'button';
+        c.classList.toggle('on', k === host.shapeKind());
+        c.addEventListener('click', () => host.setShape(k));
+        kinds.appendChild(c);
+      }
+      listBox.appendChild(kinds);
+      listBox.appendChild(el('div', 'bp-row-label bp-sub-label', 'Drawn with'));
+      for (const br of BRUSHES) listBox.appendChild(brushRow(br, true));
+    } else if (t === 'fill' || t === 'lasso') {
+      listTitle.textContent = toolLabel(t);
+      note(t === 'fill' ? 'Tap an area to fill it with the color.' : 'Draw a loop: the inside fills with the color.');
+      listBox.appendChild(el('div', 'bp-row-label bp-sub-label', 'Boils like'));
+      for (const br of BRUSHES) listBox.appendChild(brushRow(br, true));
+    } else if (t === 'eyedropper') {
+      listTitle.textContent = 'Eyedropper';
+      note('Tap the canvas to take its color. With any brush you can also hold the pen still for a moment.');
+    } else {
+      listTitle.textContent = 'Select';
+      note('Draw a loop around ink to select it, then drag, turn or resize it. Tap a picture layer to move it.');
+    }
+  }
+
+  function renderProp(): void {
+    const key = settingsKey();
+    if (interacting) { pendingProp = true; return; }
+    pendingProp = false;
+    const k = `${key}|${host.color()}`;
+    const size = key ? host.settings[key].size : -1;
+    if (k === propKey && size === propSize) return;
+    const keepOpen = !!propBox.querySelector('details.bp-press[open]') || !propBox.querySelector('details.bp-press');
+    propKey = k; propSize = size;
+    if (!key) {
+      propTitle.textContent = 'Settings';
+      propBox.replaceChildren(el('p', 'bp-note', 'This tool has no settings.'));
+      return;
+    }
+    propTitle.textContent = key === 'eraser' ? 'Eraser settings' : `${BRUSH_LABELS[key]} settings`;
+    const panel = brushPanel(key, host.settings[key], host.color(), () => {
+      propSize = host.settings[key].size;
+      host.settingsChanged();
+      listKey = ''; renderList(); // the sample strokes follow the settings
+    }, key === 'eraser' ? undefined : host.curve);
+    panel.classList.add('bp-nested');
+    panel.querySelector('.bp-panel-title')?.remove();
+    const press = panel.querySelector('details.bp-press') as HTMLDetailsElement | null;
+    if (press && keepOpen) press.open = true; // in the sidebar there is room: pressure starts open
+    propBox.replaceChildren(panel);
+  }
+
+  function refreshTool(): void {
+    const t = host.tool();
+    const brushBtn = toolBtns.get('brush')!;
+    if (brushBtn.dataset.icon !== host.lastBrush()) { brushBtn.innerHTML = ICONS[host.lastBrush()]; brushBtn.dataset.icon = host.lastBrush(); }
+    for (const [id, b] of toolBtns) b.classList.toggle('active', id === 'brush' ? isBrush(t) : id === t);
+    renderList();
+    renderProp();
+  }
+
+  // ---------- right: color wheel, color sets, recent, layers ----------
+  const R = sidebar('right', 'Color & layers');
+  const wheel = colorWheel(host.color(), (c) => host.setColor(c));
+  const sets = colorSetView((c) => host.setColor(c), host.color);
+  const recentGrid = el('div', 'bp-swatch-grid bp-recent');
+  const renderRecent = () => {
+    recentGrid.replaceChildren();
+    const list = host.recent();
+    if (!list.length) recentGrid.appendChild(el('p', 'bp-note', 'Colors you draw with show up here.'));
+    for (const c of list) {
+      const b = el('button', 'bp-swatch');
+      b.type = 'button';
+      b.style.background = c; b.dataset.color = c; b.title = c;
+      b.classList.toggle('on', c === host.color());
+      b.addEventListener('click', () => host.setColor(c));
+      recentGrid.appendChild(b);
+    }
+  };
+  const layers = buildLayersPanel(host.layers);
+  layers.box.querySelector('.bp-panel-title')?.remove();
+  layers.box.classList.add('bp-nested');
+  R.body.append(
+    section('wheel', 'Color', wheel.root),
+    section('sets', 'Color sets', sets.root),
+    section('recent', 'Recent', recentGrid),
+    section('layers', 'Layers', layers.box),
+  );
+
+  let lastColor = host.color();
+  function refreshColor(): void {
+    const c = host.color();
+    if (c !== lastColor) { lastColor = c; wheel.set(c); }
+    sets.mark();
+    renderRecent();
+    listKey = ''; renderList(); // samples are drawn in the color
+    renderProp();
+  }
+
+  L.apply(); R.apply();
+  refreshTool();
+  renderRecent();
+  return {
+    left: L.root,
+    right: R.root,
+    refreshTool,
+    refreshColor,
+    refreshLayers: () => layers.refresh(),
+    relayout: () => { L.apply(); R.apply(); },
+    dispose: () => {
+      window.removeEventListener('pointerup', stopInteract);
+      window.removeEventListener('pointercancel', stopInteract);
+    },
+  };
+}
