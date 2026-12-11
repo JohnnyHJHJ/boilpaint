@@ -1,5 +1,6 @@
+import { halftoneCell, halftoneThreshold, simplifyPolyline } from '../model/mixed-media';
 import { mulberry32 } from '../model/rng';
-import type { BrushId, Item, Mat2D } from '../model/types';
+import type { BrushId, FillItem, Item, Mat2D } from '../model/types';
 
 /** Decoded pictures by asset id. `ensure` (when present) loads ids that are decoded on demand, such as video frames. */
 export interface AssetCache { get(id: string): ImageBitmap | undefined; ensure?(ids: string[]): Promise<void> }
@@ -378,6 +379,110 @@ function drawPixel(ctx: Ctx, pts: number[], color: string, size: number, opacity
   });
 }
 
+/**
+ * Halftone: the stroke is laid down soft, then screened into dots on a 45° grid fixed to the drawing, so dots are
+ * big in the middle of the stroke and shrink toward its edges, like newspaper print.
+ */
+function drawHalftone(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, smooth: boolean, pr?: Press): void {
+  const m = ctx.getTransform();
+  const scale = Math.hypot(m.a, m.b) || 1;
+  const cell = halftoneCell(size);
+  layered(ctx, pointsBounds(pts, size / 2 + cell + 2), opacity,
+    (s) => {
+      s.strokeStyle = s.fillStyle = '#000';
+      s.filter = `blur(${Math.max(0.5, size * 0.16 * scale)}px)`;
+      if (hasPress(pr)) pressurePath(s, pts, size * 0.8, pr);
+      else strokePath(s, pts, size * 0.8, smooth);
+      s.filter = 'none';
+    },
+    (s, b) => {
+      const [x0, y0, x1, y1] = b;
+      const w = x1 - x0, h = y1 - y0;
+      const img = s.getImageData(x0, y0, w, h);
+      const d = img.data;
+      const inv = m.inverse();
+      const aa = Math.max(0.04, 1.2 / (cell * scale)); // about a pixel of soft edge on each dot
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          const c = d[i + 3] / 255;
+          if (c <= 0) continue;
+          const dx = x0 + x + 0.5, dy = y0 + y + 0.5;
+          const lx = inv.a * dx + inv.c * dy + inv.e, ly = inv.b * dx + inv.d * dy + inv.f;
+          const t = halftoneThreshold(lx, ly, cell);
+          d[i + 3] = Math.round(255 * Math.max(0, Math.min(1, (c * 0.75 - t) / aa + 0.5))); // full ink: dots just touch
+        }
+      }
+      s.putImageData(img, x0, y0);
+      s.globalCompositeOperation = 'source-in';
+      s.fillStyle = color;
+      s.fillRect(x0, y0, w, h);
+      s.globalCompositeOperation = 'source-over';
+    });
+}
+
+/**
+ * Tape: straight, see-through strips with torn ends, one per straight run of the stroke (a near-straight stroke is
+ * one strip; a corner starts a new one, laid over the last so the overlap shows).
+ */
+function drawTape(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number): void {
+  const runs = simplifyPolyline(pts, Math.max(6, size * 0.75));
+  const n = runs.length / 2;
+  const rnd = mulberry32(seed);
+  const hw = size / 2;
+  const tooth = Math.max(1.5, size * 0.07);
+  const strip = (ax: number, ay: number, bx: number, by: number) => {
+    let len = Math.hypot(bx - ax, by - ay);
+    let ux = 1, uy = 0;
+    if (len > 1e-6) { ux = (bx - ax) / len; uy = (by - ay) / len; } else len = 0;
+    const nx = -uy, ny = ux;
+    const over = hw * 0.35; // tape runs a little past where the pen started and lifted
+    const sx = ax - ux * over, sy = ay - uy * over, ex = bx + ux * over, ey = by + uy * over;
+    // Outline: one long side, a torn end, the other side, the other torn end.
+    const end = (cx: number, cy: number, dir: number) => {
+      const teeth = Math.max(3, Math.round(size / (tooth * 2.2)));
+      for (let k = 0; k <= teeth; k++) {
+        const f = -1 + (2 * k) / teeth;
+        const j = (k % 2 ? 1 : -0.3) * tooth * (0.6 + rnd() * 0.8) * dir;
+        ctx.lineTo(cx + nx * hw * f * -dir + ux * j, cy + ny * hw * f * -dir + uy * j);
+      }
+    };
+    ctx.beginPath();
+    ctx.moveTo(sx + nx * hw, sy + ny * hw);
+    ctx.lineTo(ex + nx * hw, ey + ny * hw);
+    end(ex, ey, 1);
+    ctx.lineTo(sx - nx * hw, sy - ny * hw);
+    end(sx, sy, -1);
+    ctx.closePath();
+    ctx.globalAlpha = opacity * 0.72;
+    ctx.fillStyle = color;
+    ctx.fill();
+    // Fine lengthwise streaks and a crisper edge, so it reads as a translucent strip, not a flat band.
+    ctx.save();
+    ctx.clip();
+    ctx.globalAlpha = opacity * 0.18;
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = Math.max(0.6, size * 0.03);
+    ctx.beginPath();
+    for (let k = 0; k < 4; k++) {
+      const f = -0.8 + rnd() * 1.6;
+      ctx.moveTo(sx + nx * hw * f, sy + ny * hw * f);
+      ctx.lineTo(ex + nx * hw * f, ey + ny * hw * f);
+    }
+    ctx.stroke();
+    ctx.globalAlpha = opacity * 0.25;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1, size * 0.06);
+    ctx.beginPath();
+    ctx.moveTo(sx + nx * hw, sy + ny * hw); ctx.lineTo(ex + nx * hw, ey + ny * hw);
+    ctx.moveTo(sx - nx * hw, sy - ny * hw); ctx.lineTo(ex - nx * hw, ey - ny * hw);
+    ctx.stroke();
+    ctx.restore();
+  };
+  if (n === 1) { strip(runs[0], runs[1], runs[0], runs[1]); return; }
+  for (let i = 1; i < n; i++) strip(runs[i * 2 - 2], runs[i * 2 - 1], runs[i * 2], runs[i * 2 + 1]);
+}
+
 function drawBrush(
   ctx: Ctx, brush: BrushId, pts: number[], color: string, size: number, opacity: number, seed: number, smooth: boolean, pr?: Press,
 ): void {
@@ -388,6 +493,8 @@ function drawBrush(
     case 'crayon': drawCrayon(ctx, pts, color, size, opacity, seed, pr); break;
     case 'spray': drawSpray(ctx, pts, color, size, opacity, seed, pr); break;
     case 'pixel': drawPixel(ctx, pts, color, size, opacity, pr?.w?.length ? pr.w : undefined); break;
+    case 'halftone': drawHalftone(ctx, pts, color, size, opacity, smooth, pr); break;
+    case 'tape': drawTape(ctx, pts, color, size, opacity, seed); break;
   }
 }
 
@@ -405,9 +512,113 @@ function shapePoints(shape: 'line' | 'rect' | 'ellipse', a: [number, number], b:
   return out;
 }
 
+/** A canvas copy of `src` (an alpha mask) drawn at (dx, dy), as alpha only, in a padded scratch. */
+function maskAt(name: string, src: CanvasImageSource, W: number, H: number, dx: number, dy: number, blur = 0): OffscreenCanvas {
+  const c = scratch(name, W, H);
+  const g = c.getContext('2d')!;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalAlpha = 1;
+  g.globalCompositeOperation = 'source-over';
+  g.clearRect(0, 0, c.width, c.height);
+  if (blur > 0) g.filter = `blur(${blur}px)`;
+  g.drawImage(src, dx, dy);
+  g.filter = 'none';
+  return c;
+}
+
+/** Keeps `tint` where `c` has alpha (multiplied by alpha `a`). */
+function tintIn(c: OffscreenCanvas, W: number, H: number, tint: string): void {
+  const g = c.getContext('2d')!;
+  g.globalCompositeOperation = 'source-in';
+  g.fillStyle = tint;
+  g.fillRect(0, 0, W, H);
+  g.globalCompositeOperation = 'source-over';
+}
+
+/** Cuts `cut` (drawn at dx, dy) out of `c`, or keeps only it with 'destination-in'. */
+function cutBy(c: OffscreenCanvas, cut: CanvasImageSource, dx: number, dy: number, op: GlobalCompositeOperation): void {
+  const g = c.getContext('2d')!;
+  g.globalCompositeOperation = op;
+  g.drawImage(cut, dx, dy);
+  g.globalCompositeOperation = 'source-over';
+}
+
+/**
+ * Raised, pressed-in and torn-paper fills. Everything is worked out in the mask's own pixels with a margin for the
+ * shadow, then drawn over the item's box. Light comes from the top left.
+ */
+function drawFillEffect(ctx: Ctx, it: FillItem, mask: ImageBitmap): void {
+  const k = it.w / mask.width || 1; // canvas px per mask px
+  const d = Math.max(1, (it.depth ?? 8) / k);
+  const P = Math.ceil(3 * d) + 2;
+  const W = mask.width + P * 2, H = mask.height + P * 2;
+  const out = scratch('fx-out', W, H);
+  const o = out.getContext('2d')!;
+  o.setTransform(1, 0, 0, 1, 0, 0);
+  o.globalAlpha = 1;
+  o.globalCompositeOperation = 'source-over';
+  o.clearRect(0, 0, out.width, out.height);
+  const put = (c: OffscreenCanvas, alpha: number) => { o.globalAlpha = alpha; o.drawImage(c, 0, 0); o.globalAlpha = 1; };
+
+  if (it.effect === 'raise' || it.effect === 'torn') {
+    const lift = it.effect === 'torn' ? 0.6 : 1;
+    const sh = maskAt('fx-a', mask, W, H, P + d * 0.5 * lift, P + d * 0.8 * lift, d * 0.8 * lift); // soft drop shadow
+    tintIn(sh, W, H, '#000');
+    cutBy(sh, mask, P, P, 'destination-out');
+    put(sh, it.effect === 'torn' ? 0.35 : 0.42);
+  }
+  if (it.effect === 'torn') {
+    const paper = maskAt('fx-a', mask, W, H, P, P);
+    tintIn(paper, W, H, '#fbf8ef');
+    put(paper, 1);
+    // The colored face sits a little off the torn edge: a white fibrous rim shows on the top-left side.
+    const face = maskAt('fx-a', mask, W, H, P, P);
+    cutBy(face, mask, P + d * 0.45, P + d * 0.3, 'destination-in');
+    tintIn(face, W, H, it.color);
+    put(face, 1);
+  }
+  if (it.effect === 'raise' || it.effect === 'torn') {
+    const b = d * (it.effect === 'torn' ? 0.25 : 0.5);
+    const lit = maskAt('fx-a', mask, W, H, P, P); // inside, along the top-left edges
+    cutBy(lit, mask, P + b, P + b, 'destination-out');
+    tintIn(lit, W, H, '#fff');
+    const litSoft = maskAt('fx-b', lit, W, H, 0, 0, b * 0.6);
+    cutBy(litSoft, mask, P, P, 'destination-in');
+    put(litSoft, it.effect === 'torn' ? 0.5 : 0.75);
+    const dark = maskAt('fx-a', mask, W, H, P, P); // inside, along the bottom-right edges
+    cutBy(dark, mask, P - b, P - b, 'destination-out');
+    tintIn(dark, W, H, '#000');
+    const darkSoft = maskAt('fx-b', dark, W, H, 0, 0, b * 0.6);
+    cutBy(darkSoft, mask, P, P, 'destination-in');
+    put(darkSoft, it.effect === 'torn' ? 0.15 : 0.3);
+  }
+  if (it.effect === 'press') {
+    // An inner shadow where the top-left wall falls away, and a lit rim along the bottom right.
+    const hole = maskAt('fx-a', mask, W, H, P, P);
+    cutBy(hole, mask, P + d * 0.5, P + d * 0.8, 'destination-out');
+    tintIn(hole, W, H, '#000');
+    const holeSoft = maskAt('fx-b', hole, W, H, 0, 0, d * 0.5);
+    cutBy(holeSoft, mask, P, P, 'destination-in');
+    put(holeSoft, 0.5);
+    const b = d * 0.4;
+    const rim = maskAt('fx-a', mask, W, H, P, P);
+    cutBy(rim, mask, P - b, P - b, 'destination-out');
+    tintIn(rim, W, H, '#fff');
+    const rimSoft = maskAt('fx-b', rim, W, H, 0, 0, b * 0.5);
+    cutBy(rimSoft, mask, P, P, 'destination-in');
+    put(rimSoft, 0.7);
+    const floor = maskAt('fx-a', mask, W, H, P, P); // the pressed floor sits a touch darker
+    tintIn(floor, W, H, '#000');
+    put(floor, 0.05);
+  }
+  ctx.globalAlpha = it.opacity;
+  ctx.drawImage(out, 0, 0, W, H, it.x - P * k, it.y - P * k, W * k, H * k);
+}
+
 function drawFill(ctx: Ctx, it: Extract<Item, { kind: 'fill' }>, assets: AssetCache): void {
   const mask = assets.get(it.mask);
   if (!mask) return;
+  if (it.effect) { drawFillEffect(ctx, it, mask); return; }
   const sc = scratch('tint', mask.width, mask.height);
   const s = sc.getContext('2d')!;
   s.setTransform(1, 0, 0, 1, 0, 0);

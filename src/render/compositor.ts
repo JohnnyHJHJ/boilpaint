@@ -1,3 +1,4 @@
+import { fillSpill } from '../model/mixed-media';
 import { apply, invert, itemBounds } from '../model/geometry';
 import { splitRuns, type Run } from '../model/runs';
 import type { BoilSetting, BoilType, Layer, PictureLayer, Mat2D, Project } from '../model/types';
@@ -49,7 +50,7 @@ export function runBounds(run: Run, w: number, h: number): Box | null {
     // itemBounds pads by size/2 in item space; a scaling transform widens the brush too.
     const t = it.transform;
     const sc = Math.max(Math.hypot(t[0], t[1]), Math.hypot(t[2], t[3]));
-    const extra = it.kind === 'fill' ? 0 : Math.max(0, sc - 1) * (it.size / 2) + 2; // +2: brush stamp slop
+    const extra = it.kind === 'fill' ? fillSpill(it) : Math.max(0, sc - 1) * (it.size / 2) + 2; // +2: brush stamp slop; fills: shadows
     x0 = Math.min(x0, b.x - extra); y0 = Math.min(y0, b.y - extra);
     x1 = Math.max(x1, b.x + b.w + extra); y1 = Math.max(y1, b.y + b.h + extra);
   }

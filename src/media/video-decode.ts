@@ -84,10 +84,10 @@ async function withVideoElement<T>(file: Blob, run: (v: HTMLVideoElement) => Pro
   v.preload = 'auto';
   v.src = url;
   try {
-    await new Promise<void>((res, rej) => {
+    await timed(new Promise<void>((res, rej) => {
       v.onloadeddata = () => res();
       v.onerror = () => rej(new Error('video did not load'));
-    });
+    }), LOAD_TIMEOUT_MS, 'video did not load in time');
     return await run(v);
   } finally {
     v.removeAttribute('src');
@@ -96,10 +96,20 @@ async function withVideoElement<T>(file: Blob, run: (v: HTMLVideoElement) => Pro
   }
 }
 
+/** Some devices never fire `seeked` (or `loadeddata`) for a clip they can't play: give up instead of hanging. */
+const LOAD_TIMEOUT_MS = 20000;
+const SEEK_TIMEOUT_MS = 8000;
+
+function timed<T>(p: Promise<T>, ms: number, msg: string): Promise<T> {
+  let timer = 0;
+  return Promise.race([p, new Promise<never>((_, rej) => { timer = window.setTimeout(() => rej(new Error(msg)), ms); })])
+    .finally(() => clearTimeout(timer));
+}
+
 function seek(v: HTMLVideoElement, t: number): Promise<void> {
-  return new Promise((res, rej) => {
+  return timed(new Promise((res, rej) => {
     v.onseeked = () => res();
     v.onerror = () => rej(new Error('seek failed'));
     v.currentTime = Math.min(t, Math.max(0, v.duration - 0.001));
-  });
+  }), SEEK_TIMEOUT_MS, 'seek timed out');
 }

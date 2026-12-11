@@ -1,3 +1,4 @@
+import { FILL_EFFECTS, LASSO_LABELS } from '../model/mixed-media';
 import type { BoilType, BrushId } from '../model/types';
 import { colorSetView } from './palette-panel';
 import type { StudioHost } from './studio';
@@ -50,6 +51,14 @@ export function buildCompact(host: CompactHost): Compact {
     shapeRow.appendChild(c);
     return [k, c] as const;
   });
+  const lassoRow = el('div', 'bp-c-kinds');
+  const lassoBtns = FILL_EFFECTS.map((k) => {
+    const c = el('button', 'bp-chip', LASSO_LABELS[k]);
+    c.type = 'button';
+    c.addEventListener('click', () => host.setLassoLook(k));
+    lassoRow.appendChild(c);
+    return [k, c] as const;
+  });
   const brushRow = el('div', 'bp-c-kinds bp-c-brushes'); // which brush fills and shapes borrow
   const brushBtns = BRUSHES.map((b) => {
     const c = iconButton(b, BRUSH_LABELS[b], 'bp-c-mini');
@@ -84,7 +93,7 @@ export function buildCompact(host: CompactHost): Compact {
   const note = el('p', 'bp-note bp-c-note');
 
   const settingsBox = el('div', 'bp-c-settings');
-  settingsBox.append(title, shapeRow, brushRow, size.row, opacity.row, boilRow, strength.row, pressHead, pSize.row, pOpacity.row, note);
+  settingsBox.append(title, shapeRow, lassoRow, brushRow, size.row, opacity.row, boilRow, strength.row, pressHead, pSize.row, pOpacity.row, note);
 
   // ---- colors ----
   const colorHead = el('div', 'bp-c-colorhead');
@@ -136,6 +145,8 @@ export function buildCompact(host: CompactHost): Compact {
     const borrows = t === 'shape' || t === 'fill' || t === 'lasso';
     shapeRow.hidden = t !== 'shape';
     for (const [s, c] of shapeBtns) c.classList.toggle('on', s === host.shapeKind());
+    lassoRow.hidden = t !== 'lasso';
+    for (const [s, c] of lassoBtns) c.classList.toggle('on', s === host.lassoLook());
     brushRow.hidden = !borrows;
     for (const [b, c] of brushBtns) c.classList.toggle('active', b === host.lastBrush());
     const st = k ? host.settings[k] : null;
@@ -144,7 +155,7 @@ export function buildCompact(host: CompactHost): Compact {
     size.row.hidden = !st || t === 'fill' || t === 'lasso';
     opacity.row.hidden = !st || isEraser;
     boilRow.hidden = strength.row.hidden = !st || isEraser;
-    pressHead.hidden = pSize.row.hidden = !st || isEraser || t === 'fill' || t === 'lasso';
+    pressHead.hidden = pSize.row.hidden = !st || isEraser || k === 'tape' || t === 'fill' || t === 'lasso';
     pOpacity.row.hidden = pSize.row.hidden || k === 'pixel';
     note.hidden = !!st;
     note.textContent = t === 'eyedropper' ? 'Tap the canvas to take a color.' : t === 'select' ? 'Loop around ink to select it.' : '';

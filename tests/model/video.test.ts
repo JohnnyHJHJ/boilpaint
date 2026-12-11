@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { atFrame, deleteFrame, insertFrame, MAX_ANIM_FRAMES, moveFrame, sanitizeAnim } from '../../src/model/anim';
 import { createProject } from '../../src/model/project';
-import { addVideoLayer, videoAssetsAt, videoLayerFor } from '../../src/model/video';
+import { addVideoLayer, videoAssetsAt, videoImportFits, videoLayerFor } from '../../src/model/video';
 import type { Project, VideoLayer } from '../../src/model/types';
 
 const proj = (count = 1): Project => {
@@ -96,5 +96,22 @@ describe('review fixes', () => {
     expect(isVideoFile({ type: '', name: 'clip.MOV' })).toBe(true);
     expect(isVideoFile({ type: '', name: 'pic.png' })).toBe(false);
     expect(isVideoFile({ type: 'image/png', name: 'x.mp4' })).toBe(false);
+  });
+});
+
+describe('room for a video import', () => {
+  const base = (layers: Project['layers']): Project => ({ ...createProject({ name: 't', width: 100, height: 100, background: '#fff' }), layers });
+  const draw = (id: string): Project['layers'][number] => ({ kind: 'drawing', id, name: id, visible: true, opacity: 1, items: [] });
+  const vid: Project['layers'][number] = { kind: 'video', id: 'v', name: 'Video', visible: true, opacity: 1, asset: 'f0', frames: ['f0'], w: 10, h: 10, transform: [1, 0, 0, 1, 0, 0], boil: { type: 'none', strength: 0 }, posterize: 0 };
+  test('a full stack with a video can still swap the video', () => {
+    expect(videoImportFits(base([vid, ...Array.from({ length: 19 }, (_, i) => draw('d' + i))]), 20)).toBe(true);
+  });
+  test('a full stack without a video has no room', () => {
+    expect(videoImportFits(base(Array.from({ length: 20 }, (_, i) => draw('d' + i))), 20)).toBe(false);
+  });
+  test('a new video without any drawing layer needs two places', () => {
+    const imgs = Array.from({ length: 19 }, (_, i) => ({ ...vid, kind: 'image' as const, id: 'i' + i }));
+    expect(videoImportFits(base(imgs.map(({ frames: _f, ...l }) => l)), 20)).toBe(false);
+    expect(videoImportFits(base(imgs.slice(1).map(({ frames: _f, ...l }) => l)), 20)).toBe(true);
   });
 });

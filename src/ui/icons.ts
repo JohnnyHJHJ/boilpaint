@@ -471,6 +471,19 @@ const TOOL_ICONS: Partial<Record<keyof typeof PIXEL_ICONS, string>> = {
     + `<path d="M12.5 12.5l8 3-3.5 1.5-1.5 3.5z" fill="${WHITE}"/>`),
 };
 
-export const ICONS: Record<keyof typeof PIXEL_ICONS, string> = { ...PIXEL_ICONS, ...TOOL_ICONS } as Record<keyof typeof PIXEL_ICONS, string>;
+/** Brushes that only have the line style. */
+const MIXED_MEDIA_ICONS = {
+  // newspaper dots: big in the middle, small at the edge
+  halftone: line(`<rect x="3" y="3" width="18" height="18" rx="2" fill="${WHITE}"/>`
+    + `<g fill="${RED}" stroke="none"><circle cx="8" cy="8" r="1"/><circle cx="12" cy="8" r="1.5"/><circle cx="16" cy="8" r="1"/>`
+    + `<circle cx="8" cy="12" r="1.5"/><circle cx="12" cy="12" r="2.2"/><circle cx="16" cy="12" r="1.5"/>`
+    + `<circle cx="8" cy="16" r="1"/><circle cx="12" cy="16" r="1.5"/><circle cx="16" cy="16" r="1"/></g>`),
+  // a strip of mint washi tape with torn ends
+  tape: line(`<path d="M3.5 13.5l1.2-1.6-.9-1.4L5 9l11.5-5.5 1.2 1.6.9-.2.4 1.8 1.5 1.2-.7 1.4L8 15.5l-1.4-.5-1 1.3z" fill="${MINT}" fill-opacity=".85"/>`
+    + `<path d="M6.5 11.5l11-5.3" stroke="${WHITE}" stroke-width="1"/><path d="M8 20.5h12" stroke-dasharray="2 2"/>`),
+};
+
+type IconKey = keyof typeof PIXEL_ICONS | keyof typeof MIXED_MEDIA_ICONS;
+export const ICONS: Record<IconKey, string> = { ...PIXEL_ICONS, ...TOOL_ICONS, ...MIXED_MEDIA_ICONS } as Record<IconKey, string>;
 
 export type IconName = keyof typeof ICONS;

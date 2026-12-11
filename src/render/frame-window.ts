@@ -8,8 +8,11 @@ export class FrameWindow {
   private bitmaps = new Map<string, ImageBitmap>();
   private loading = new Map<string, Promise<void>>();
   private closed = false;
+  private running = 0;
+  private waiting: Array<() => void> = [];
 
-  constructor(private load: (id: string) => Promise<ImageBitmap | null>, private capacity: number) {}
+  /** `parallel`: decodes at once; while scrubbing, queued frames that are no longer wanted are skipped. */
+  constructor(private load: (id: string) => Promise<ImageBitmap | null>, private capacity: number, private parallel = 3) {}
 
   get(id: string): ImageBitmap | undefined {
     return this.bitmaps.get(id);
@@ -34,17 +37,29 @@ export class FrameWindow {
     if (this.bitmaps.has(id)) return Promise.resolve();
     let job = this.loading.get(id);
     if (!job) {
-      job = this.load(id).then(
+      const run = () => (this.closed || !this.order.includes(id) ? Promise.resolve(null) : this.load(id));
+      const begun = this.running < this.parallel ? (this.running++, run()) : this.slot().then(run);
+      job = begun.then(
         (bmp) => {
           if (!bmp) return;
           if (this.closed || !this.order.includes(id)) bmp.close();
           else this.bitmaps.set(id, bmp);
         },
         (e) => { console.error('frame decode failed', id, e); },
-      ).finally(() => { this.loading.delete(id); });
+      ).finally(() => { this.loading.delete(id); this.release(); });
       this.loading.set(id, job);
     }
     return job;
+  }
+
+  /** Waits for a decode slot; release() hands its slot straight over. */
+  private slot(): Promise<void> {
+    return new Promise((r) => this.waiting.push(r));
+  }
+
+  private release(): void {
+    const next = this.waiting.shift();
+    if (next) next(); else this.running--;
   }
 
   private drop(id: string): void {

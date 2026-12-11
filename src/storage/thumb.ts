@@ -36,7 +36,11 @@ export async function makeThumb(p: Project, assets: AssetCache): Promise<Blob | 
     g.fillRect(0, 0, w, h);
     g.imageSmoothingQuality = 'high';
     let layerCanvas: OffscreenCanvas | null = null;
-    for (const l of atFrame(p, 0).layers) { // an animation's thumbnail is its first frame
+    const first = atFrame(p, 0);
+    // Video frames are decoded on demand: make sure the first one is loaded, or the thumbnail goes without the footage.
+    const pics = first.layers.filter((l) => l.visible && isPicture(l) && !assets.get(l.asset)).map((l) => (l as { asset: string }).asset);
+    if (pics.length) await assets.ensure?.(pics);
+    for (const l of first.layers) { // an animation's thumbnail is its first frame
       if (!l.visible || l.opacity <= 0) continue;
       if (isPicture(l)) {
         const bmp = assets.get(l.asset);

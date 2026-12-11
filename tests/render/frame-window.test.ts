@@ -52,3 +52,19 @@ describe('FrameWindow', () => {
     expect(w.get('a')).toBeUndefined();
   });
 });
+
+describe('FrameWindow while scrubbing', () => {
+  test('at most `parallel` decodes run, and queued ones no longer wanted are skipped', async () => {
+    const releases: Array<() => void> = [];
+    const load = vi.fn((_id: string) => new Promise<ImageBitmap>((r) => { releases.push(() => r({ close: vi.fn() } as unknown as ImageBitmap)); }));
+    const w = new FrameWindow(load, 2, 2);
+    const all = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => w.ensure([id]));
+    await Promise.resolve();
+    expect(load.mock.calls.map((c) => c[0])).toEqual(['a', 'b']);
+    while (releases.length) { releases.shift()!(); await new Promise((r) => setTimeout(r, 0)); }
+    await Promise.all(all);
+    expect(load.mock.calls.map((c) => c[0])).toEqual(['a', 'b', 'e', 'f']);
+    expect(w.get('e')).toBeDefined();
+    expect(w.get('f')).toBeDefined();
+  });
+});

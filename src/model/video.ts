@@ -12,6 +12,12 @@ export function videoLayerFor(p: Project, iw: number, ih: number, frames: string
   };
 }
 
+/** Whether a video import fits under `max` layers: it replaces any video, and adds a drawing layer when there is none. */
+export function videoImportFits(p: Project, max: number): boolean {
+  const need = (p.layers.some(isVideo) ? 0 : 1) + (p.layers.some((l) => l.kind === 'drawing') ? 0 : 1);
+  return p.layers.length + need <= max;
+}
+
 /**
  * Adds a video at the bottom of the stack (replacing any video already there: one per drawing), with a drawing layer
  * above it to draw on. The animation takes the clip's fps and at least its length; a shorter clip holds its last frame.

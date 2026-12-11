@@ -8,14 +8,15 @@ import { lassoSelect, transformItems } from '../model/select';
 import { boilFrameAt } from '../model/timing';
 import {
   ANIM_FPS, MAX_ANIM_FRAMES, animFrameAt, animHold, animOf, atFrame, deleteFrame, frameCount, insertFrame, isAnimated, moveFrame,
-  isVideo, setAnim, setAnimated, storeFrame, undoFps,
+  isVideo, layerHasContent, setAnim, setAnimated, storeFrame, undoFps,
 } from '../model/anim';
-import { addVideoLayer, videoAssetsAt } from '../model/video';
+import { addVideoLayer, videoAssetsAt, videoImportFits } from '../model/video';
+import { effectDepth, FILL_EFFECTS, LASSO_LABELS, LASSO_NOTES, roughenLoop, type LassoLook } from '../model/mixed-media';
 import { openVideoImport } from './import-video';
 import { isVideoFile } from '../model/video-sampling';
 import { setScan } from '../model/scan';
 import {
-  IDENTITY, isPicture, type BrushId, type PaperType, type DrawingLayer, type DrawItem, type EraseItem, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
+  IDENTITY, isPicture, type BrushId, type PaperType, type DrawingLayer, type DrawItem, type EraseItem, type FillEffect, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
 } from '../model/types';
 import { decodeBitmap } from '../render/assets';
 import { drawItem, type AssetCache } from '../render/brushes';
@@ -53,6 +54,8 @@ export interface EditorDeps {
   onBack(): void;
   /** A clip to import as soon as the editor opens (a new drawing made from a video). */
   startVideo?: Blob;
+  /** The start clip's import was cancelled and the new drawing is still empty: it can be removed. */
+  onStartVideoDropped?(): void;
 }
 
 const TOOL_KEY = 'boilpaint.tool.v1';
@@ -104,6 +107,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let tool: ToolId = savedTool.tool;
   let lastBrush: BrushId = savedTool.lastBrush;
   let shapeKind: ShapeKind = savedTool.shape;
+  let lassoLook: LassoLook = savedTool.lasso;
   let toolBeforePick: ToolId | null = null;
   let hiddenIds: string[] | null = null; // items drawn by the selection overlay instead of GL
   let imagePreview: { layerId: string; m: Mat2D } | null = null;
@@ -683,7 +687,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     selectBtn.classList.toggle('active', t === 'select');
     stage.dataset.tool = t;
     syncSelect();
-    try { safeStorage()?.setItem(TOOL_KEY, JSON.stringify({ tool: t === 'eyedropper' ? lastBrush : t, lastBrush, shape: shapeKind })); } catch { /* ignore */ }
+    try { safeStorage()?.setItem(TOOL_KEY, JSON.stringify({ tool: t === 'eyedropper' ? lastBrush : t, lastBrush, shape: shapeKind, lasso: lassoLook })); } catch { /* ignore */ }
     refreshSize();
   }
 
@@ -759,10 +763,18 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (isBrush(t)) return brushesPanel(t);
     if (t === 'eraser') return brushPanel('eraser', settings.eraser, palette.color(), persistSettings);
     if (t === 'shape') return shapePanel();
-    if (t === 'fill' || t === 'lasso') {
+    if (t === 'fill') {
       const box = el('div', 'bp-panel');
-      const what = t === 'fill' ? 'Fills the area you tap' : 'Draw a loop: the inside fills';
-      box.append(el('div', 'bp-panel-title', t === 'fill' ? 'Fill' : 'Lasso fill'), el('p', 'bp-note', `${what}, solid, with the ${BRUSH_LABELS[lastBrush]}'s boil.`));
+      box.append(el('div', 'bp-panel-title', 'Fill'), el('p', 'bp-note', `Fills the area you tap, solid, with the ${BRUSH_LABELS[lastBrush]}'s boil.`));
+      return box;
+    }
+    if (t === 'lasso') {
+      const box = el('div', 'bp-panel');
+      const note = el('p', 'bp-note');
+      const say = () => { note.textContent = `${LASSO_NOTES[lassoLook]}. It boils like the ${BRUSH_LABELS[lastBrush]}.`; };
+      box.append(el('div', 'bp-panel-title', 'Lasso'),
+        chips<LassoLook>(FILL_EFFECTS, LASSO_LABELS, lassoLook, (k) => { lassoLook = k; setTool('lasso'); say(); }), note);
+      say();
       return box;
     }
     return null;
@@ -862,6 +874,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     setTool: (t: ToolId) => { popover.close(); setTool(t); },
     setBrushKeepTool: (b: BrushId) => { lastBrush = b; setTool(tool); },
     setShape: (k: ShapeKind) => { shapeKind = k; setTool('shape'); },
+    lassoLook: () => lassoLook,
+    setLassoLook: (k: LassoLook) => { lassoLook = k; setTool('lasso'); },
     settings, settingsChanged: () => { persistSettings(); overlayDirty = true; },
     color: () => palette.color(), setColor: (c: string) => palette.setColor(c), recent: () => palette.recent(),
     curve: curveHost, layers: layersCtx,
@@ -996,21 +1010,31 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     }
   }
   /** A video becomes the drawing's video layer (replacing any earlier one), in one undo step. */
-  async function importVideo(f: Blob): Promise<void> {
+  async function importVideo(f: Blob): Promise<boolean> {
     stopPlay();
     const a = animOf(full);
     const hasFrames = frameCount(full) > 1;
+    if (!videoImportFits(full, MAX_LAYERS)) { say(`Layer limit reached (${MAX_LAYERS})`); return false; }
     const res = await openVideoImport(f, full, deps.assets, { defaultFps: hasFrames ? a.fps : 8, hasFrames, currentFps: a.fps, say });
-    if (!res || closed) return;
-    if (!full.layers.some(isVideo) && full.layers.length >= MAX_LAYERS) { say('Layer limit reached'); return; }
+    if (!res || closed) return false;
     commitFull(addVideoLayer(full, res.layer, res.fps));
+    return true;
   }
-  if (deps.startVideo) { const v = deps.startVideo; queueMicrotask(() => void importVideo(v)); }
+  if (deps.startVideo) {
+    const v = deps.startVideo;
+    // A new drawing made for this clip goes away again if the import is cancelled and nothing was drawn.
+    queueMicrotask(() => void importVideo(v).then((ok) => { if (!ok && !closed && !full.layers.some(layerHasContent)) deps.onStartVideoDropped?.(); }));
+  }
   if (import.meta.env.DEV) (window as unknown as { __bpImport?: (f: Blob) => Promise<void> }).__bpImport = importFile; // browser tests
   imageBtn.addEventListener('click', () => {
     popover.close();
     endSelection(true);
-    if (p.layers.length >= MAX_LAYERS) { say(`Layer limit reached (${MAX_LAYERS})`); return; }
+    if (p.layers.length >= MAX_LAYERS) {
+      // A full stack can still swap its video (that adds no layer), so only video files are offered then.
+      if (!videoImportFits(full, MAX_LAYERS)) { say(`Layer limit reached (${MAX_LAYERS})`); return; }
+      say('Layer limit reached: you can still replace the video');
+      fileInput.accept = 'video/*';
+    } else fileInput.accept = 'image/*,video/*';
     fileInput.click();
   });
   exportBtn.addEventListener('click', () => {
@@ -1261,17 +1285,21 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     filling = true;
     const color = palette.color();
     const { boil } = settings[lastBrush];
+    const effect = lassoLook === 'fill' ? undefined : lassoLook;
+    const depth = effectDepth(p.width, p.height);
+    // A torn edge wanders in and out of the loop you drew.
+    const loop = effect === 'torn' ? roughenLoop(pts, depth * 0.5, randomSeed()) : pts;
     try {
       const mc = new OffscreenCanvas(box.w, box.h);
       const g = mc.getContext('2d')!;
       g.translate(-box.x, -box.y);
       g.beginPath();
-      g.moveTo(pts[0], pts[1]);
-      for (let i = 2; i + 1 < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]);
+      g.moveTo(loop[0], loop[1]);
+      for (let i = 2; i + 1 < loop.length; i += 2) g.lineTo(loop[i], loop[i + 1]);
       g.closePath();
       g.fillStyle = '#000';
       g.fill('nonzero');
-      await addFillMask(layer.id, mc, box, color, 1, boil);
+      await addFillMask(layer.id, mc, box, color, 1, boil, effect ? { effect, depth } : undefined);
     } catch (err) {
       console.error('lasso fill failed', err);
       say('That fill did not work');
@@ -1282,7 +1310,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
 
   /** Stores an alpha mask as a fill item on the layer (one undo step). */
   async function addFillMask(layerId: string, mc: OffscreenCanvas, box: { x: number; y: number; w: number; h: number },
-    color: string, opacity: number, boil: FillItem['boil']): Promise<void> {
+    color: string, opacity: number, boil: FillItem['boil'], fx?: { effect: FillEffect; depth: number }): Promise<void> {
     const blob = await mc.convertToBlob({ type: 'image/png' });
     const bmp = await decodeBitmap(blob);
     if (closed) return;
@@ -1291,10 +1319,11 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     deps.assets.putBlob?.(maskId, blob);
     const item: FillItem = {
       id: newId(), kind: 'fill', color, opacity, mask: maskId, x: box.x, y: box.y, w: box.w, h: box.h,
-      boil: { ...boil }, transform: IDENTITY,
+      boil: { ...boil }, transform: IDENTITY, ...fx,
     };
     if (!getLayer(p, layerId)) return; // layer vanished while decoding
     commitProject(appendItem(p, layerId, item));
+    if (fx?.effect === 'raise' || fx?.effect === 'press') return; // they don't use the color
     palette.noteUsed(color);
     panelsColor();
   }
@@ -1601,8 +1630,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   };
 }
 
-function loadToolState(): { tool: ToolId; lastBrush: BrushId; shape: ShapeKind } {
-  const fallback = { tool: 'pen' as ToolId, lastBrush: 'pen' as BrushId, shape: 'rect' as ShapeKind };
+function loadToolState(): { tool: ToolId; lastBrush: BrushId; shape: ShapeKind; lasso: LassoLook } {
+  const fallback = { tool: 'pen' as ToolId, lastBrush: 'pen' as BrushId, shape: 'rect' as ShapeKind, lasso: 'fill' as LassoLook };
   try {
     const s = JSON.parse(safeStorage()?.getItem(TOOL_KEY) ?? 'null');
     if (!s) return fallback;
@@ -1611,6 +1640,7 @@ function loadToolState(): { tool: ToolId; lastBrush: BrushId; shape: ShapeKind }
       tool: tools.includes(s.tool) ? s.tool : fallback.tool,
       lastBrush: BRUSHES.includes(s.lastBrush) ? s.lastBrush : fallback.lastBrush,
       shape: ['line', 'rect', 'ellipse'].includes(s.shape) ? s.shape : fallback.shape,
+      lasso: FILL_EFFECTS.includes(s.lasso) ? s.lasso : fallback.lasso,
     };
   } catch {
     return fallback;

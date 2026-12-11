@@ -42,6 +42,11 @@ export class LiveStroke {
     if (key !== this.viewKey) this.reset(W, H, key); // view or size changed: rebuild once from the start
     const pts = this.look.points;
     const n = pts.length / 2;
+    if (this.look.brush === 'tape') {
+      // Tape is straight strips between the stroke's corners, so it is redrawn whole (a handful of strips) each frame.
+      drawItem(out, { ...this.look, points: pts.concat(predicted), w: undefined, a: undefined, transform: vm }, this.assets);
+      return;
+    }
     if (n > this.drawn) {
       const from = Math.max(0, this.drawn - 1);
       this.drawSegment(pts.slice(from * 2), from, vm);

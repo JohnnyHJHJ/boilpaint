@@ -1,7 +1,7 @@
 import { layerHasContent } from './model/anim';
 import './ui/style.css';
 import type { Project } from './model/types';
-import { Autosaver, deleteAssetsExcept, getAssets, loadProject, openDb, putAsset, requestPersistence, saveProject } from './storage/db';
+import { Autosaver, deleteAssetsExcept, deleteProject, getAssets, loadProject, openDb, putAsset, requestPersistence, saveProject } from './storage/db';
 import { saveBoilFile } from './storage/file';
 import { idleThumbDue, makeThumb } from './storage/thumb';
 import { decodeBitmap } from './render/assets';
@@ -203,6 +203,14 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
   const opts: EditorDeps = {
     assets,
     startVideo,
+    onStartVideoDropped: () => {
+      const id = latest.id;
+      void end().then(async () => {
+        session = null;
+        if (!hasContent(latest)) await deleteProject(id).catch((e) => console.error('could not remove the empty drawing', e));
+        showProjects();
+      });
+    },
     onChange: (p) => { latest = p; thumbDirty = true; changes++; saver.schedule(p); },
     onBack: () => {
       const leave = () => void end().then(() => { session = null; showProjects(); });

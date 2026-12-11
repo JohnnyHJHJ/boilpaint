@@ -13,7 +13,7 @@ export interface BrushSettings { size: number; opacity: number; boil: BoilSettin
 export type SettingsKey = BrushId | 'eraser';
 export type AllSettings = Record<SettingsKey, BrushSettings>;
 
-export const BRUSHES: BrushId[] = ['pencil', 'pen', 'marker', 'crayon', 'spray', 'pixel'];
+export const BRUSHES: BrushId[] = ['pencil', 'pen', 'marker', 'crayon', 'spray', 'pixel', 'halftone', 'tape'];
 /** What the rail shows: one slot for all brushes (it wears the current brush), then the other tools. */
 export type RailSlot = 'brush' | 'eraser' | 'fill' | 'lasso' | 'eyedropper' | 'shape';
 export const RAIL_SLOTS: RailSlot[] = ['brush', 'eraser', 'fill', 'lasso', 'eyedropper', 'shape'];
@@ -24,8 +24,8 @@ export const MAX_SIZE = 200;
 const SLIDER_STEPS = 1000;
 
 const LABELS: Record<ToolId, string> = {
-  pencil: 'Pencil', pen: 'Pen', marker: 'Marker', crayon: 'Crayon', spray: 'Spray', pixel: 'Pixel',
-  eraser: 'Eraser', fill: 'Fill', lasso: 'Lasso fill', eyedropper: 'Eyedropper', shape: 'Shapes', select: 'Select',
+  pencil: 'Pencil', pen: 'Pen', marker: 'Marker', crayon: 'Crayon', spray: 'Spray', pixel: 'Pixel', halftone: 'Halftone', tape: 'Tape',
+  eraser: 'Eraser', fill: 'Fill', lasso: 'Lasso', eyedropper: 'Eyedropper', shape: 'Shapes', select: 'Select',
 };
 
 export const DEFAULT_SETTINGS: AllSettings = {
@@ -35,6 +35,8 @@ export const DEFAULT_SETTINGS: AllSettings = {
   crayon: { size: 16, opacity: 1, boil: { type: 'boil', strength: 50 }, pSize: 40, pOpacity: 30 },
   spray: { size: 40, opacity: 1, boil: { type: 'sparkle', strength: 50 }, pSize: 0, pOpacity: 0 },
   pixel: { size: 8, opacity: 1, boil: { type: 'boil', strength: 40 }, pSize: 0, pOpacity: 0 },
+  halftone: { size: 40, opacity: 1, boil: { type: 'boil', strength: 30 }, pSize: 50, pOpacity: 0 },
+  tape: { size: 36, opacity: 0.8, boil: { type: 'shake', strength: 30 }, pSize: 0, pOpacity: 0 },
   eraser: { size: 30, opacity: 1, boil: { type: 'none', strength: 0 }, pSize: 0, pOpacity: 0 },
 };
 
@@ -226,7 +228,7 @@ export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: s
   strength.out.textContent = String(s.boil.strength);
   strength.row.classList.toggle('off', s.boil.type === 'none');
   root.appendChild(strength.row);
-  if (pressure) root.appendChild(pressureSection(brush, s, pressure, changed));
+  if (pressure && brush !== 'tape') root.appendChild(pressureSection(brush, s, pressure, changed));
   return root;
 }
 

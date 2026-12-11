@@ -1,3 +1,4 @@
+import { FILL_EFFECTS, LASSO_LABELS, LASSO_NOTES, type LassoLook } from '../model/mixed-media';
 import type { BrushId } from '../model/types';
 import { colorWheel } from './color-wheel';
 import { ICONS } from './icons';
@@ -25,6 +26,8 @@ export interface StudioHost {
   /** Use this brush for fills and shapes without leaving the current tool. */
   setBrushKeepTool(b: BrushId): void;
   setShape(k: ShapeKind): void;
+  lassoLook(): LassoLook;
+  setLassoLook(k: LassoLook): void;
   settings: AllSettings;
   settingsChanged(): void;
   color(): string;
@@ -71,7 +74,7 @@ function load(): Saved {
 
 const TOOLS: Array<{ id: ToolId | 'brush'; label: string }> = [
   { id: 'brush', label: 'Brushes' }, { id: 'eraser', label: 'Eraser' }, { id: 'fill', label: 'Fill' },
-  { id: 'lasso', label: 'Lasso fill' }, { id: 'eyedropper', label: 'Eyedropper' }, { id: 'shape', label: 'Shapes' },
+  { id: 'lasso', label: 'Lasso' }, { id: 'eyedropper', label: 'Eyedropper' }, { id: 'shape', label: 'Shapes' },
   { id: 'select', label: 'Select' },
 ];
 
@@ -235,7 +238,18 @@ export function buildStudio(host: StudioHost): Studio {
       for (const br of BRUSHES) listBox.appendChild(brushRow(br, true));
     } else if (t === 'fill' || t === 'lasso') {
       listTitle.textContent = toolLabel(t);
-      note(t === 'fill' ? 'Tap an area to fill it with the color.' : 'Draw a loop: the inside fills with the color.');
+      if (t === 'lasso') {
+        const kinds = el('div', 'bp-sub-kinds');
+        for (const k of FILL_EFFECTS) {
+          const c = el('button', 'bp-chip', LASSO_LABELS[k]);
+          c.type = 'button';
+          c.classList.toggle('on', k === host.lassoLook());
+          c.addEventListener('click', () => host.setLassoLook(k));
+          kinds.appendChild(c);
+        }
+        listBox.appendChild(kinds);
+      }
+      note(t === 'fill' ? 'Tap an area to fill it with the color.' : `${LASSO_NOTES[host.lassoLook()]}.`);
       listBox.appendChild(el('div', 'bp-row-label bp-sub-label', 'Boils like'));
       for (const br of BRUSHES) listBox.appendChild(brushRow(br, true));
     } else if (t === 'eyedropper') {
