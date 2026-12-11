@@ -1,9 +1,9 @@
-import { offsetPolyline, polylineLength, pointAtDistance } from '../model/mixed-media';
+import { halftoneCell, offsetPolyline, pointAtDistance, polylineLength, simplifyPolyline } from '../model/mixed-media';
 import { mulberry32 } from '../model/rng';
 import type { BrushId, FillItem } from '../model/types';
 import {
-  TILE, cutBy, hasPress, layered, lerpAt, makeTile, maskAt, pointsBounds, pressurePath, scratch, strokePath, tintIn, walk,
-  type Ctx, type Press,
+  TILE, at, cutBy, hasPress, layered, lerpAt, makeTile, maskAt, pointsBounds, pressurePath, scratch, strokePath, tintIn, walk,
+  type Bounds, type Ctx, type Press,
 } from './brushes';
 
 // Mixed-media brushes and lasso looks: paper, print, paint and found objects.
@@ -36,6 +36,54 @@ function tileOver(s: Ctx, tile: OffscreenCanvas, seed: number, b: [number, numbe
   s.restore();
 }
 
+/**
+ * While the live preview draws a stroke bit by bit, `on` is set and `from` is how far along the stroke (drawing px)
+ * the bit starts, so dashed brushes carry their pattern on and brushes that need the whole stroke can hold back
+ * (watercolor's pooled edge appears when the pen lifts).
+ */
+export const live = { on: false, from: 0 };
+
+/**
+ * Draws `draw` softened by about `blurPx` device px, cheaply: drawn small into a scratch and scaled back up with
+ * smoothing (the graphics chip does this fast; a canvas blur filter runs in software). `b`: the device box to cover.
+ */
+function soft(s: Ctx, b: Bounds, blurPx: number, draw: (g: Ctx) => void): void {
+  const k = Math.max(1, blurPx * 1.3);
+  if (k < 1.4) { draw(s); return; }
+  const [x0, y0, x1, y1] = b;
+  const sw = Math.ceil((x1 - x0) / k) + 2, sh = Math.ceil((y1 - y0) / k) + 2;
+  const c = scratch('soft', sw, sh);
+  const g = c.getContext('2d')!;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalAlpha = 1;
+  g.globalCompositeOperation = 'source-over';
+  g.filter = 'none';
+  g.clearRect(0, 0, sw, sh);
+  g.setTransform(new DOMMatrix().scale(1 / k).translate(-x0 + k, -y0 + k).multiply(s.getTransform()));
+  draw(g);
+  s.save();
+  s.setTransform(1, 0, 0, 1, 0, 0);
+  s.imageSmoothingEnabled = true;
+  s.imageSmoothingQuality = 'medium';
+  s.drawImage(c, 0, 0, sw, sh, x0 - k, y0 - k, sw * k, sh * k);
+  s.restore();
+}
+
+/**
+ * A see-through line. While drawing (live), pieces share their end points, so round caps would overlap and leave a
+ * darker dot at every join: live pieces get flat ends instead.
+ */
+function seeThrough(s: Ctx, pts: number[], width: number, smooth: boolean): void {
+  if (!live.on || pts.length < 4) { strokePath(s, pts, width, smooth); return; }
+  s.lineWidth = width;
+  s.lineCap = 'butt';
+  s.lineJoin = 'round';
+  s.beginPath();
+  s.moveTo(pts[0], pts[1]);
+  for (let i = 2; i + 1 < pts.length; i += 2) s.lineTo(pts[i], pts[i + 1]);
+  s.stroke();
+}
+
 const scaleOf = (ctx: Ctx) => { const m = ctx.getTransform(); return Math.hypot(m.a, m.b) || 1; };
 const line = (s: Ctx, pts: number[], size: number, smooth: boolean, pr?: Press) => {
   if (hasPress(pr)) pressurePath(s, pts, size, pr); else strokePath(s, pts, size, smooth);
@@ -48,15 +96,15 @@ function drawFold(ctx: Ctx, pts: number[], size: number, opacity: number): void 
   let sx = 0, sy = 0;
   for (let i = 2; i < pts.length; i += 2) { sx += -(pts[i + 1] - pts[i - 1]); sy += pts[i] - pts[i - 2]; }
   const toLight = sx * -1 + sy * -1 >= 0 ? 1 : -1;
-  layered(ctx, pointsBounds(pts, size + 4), opacity, (s) => {
-    s.filter = `blur(${Math.max(0.4, size * 0.12 * k)}px)`;
-    s.strokeStyle = 'rgba(255,255,255,0.85)';
-    strokePath(s, offsetPolyline(pts, size * 0.28 * toLight), size * 0.4, true);
-    s.strokeStyle = 'rgba(0,0,0,0.32)';
-    strokePath(s, offsetPolyline(pts, -size * 0.28 * toLight), size * 0.45, true);
-    s.filter = 'none';
+  layered(ctx, pointsBounds(pts, size + 4), opacity, (s, b) => {
+    soft(s, b, size * 0.12 * k, (g) => {
+      g.strokeStyle = 'rgba(255,255,255,0.85)';
+      seeThrough(g, offsetPolyline(pts, size * 0.28 * toLight), size * 0.4, true);
+      g.strokeStyle = 'rgba(0,0,0,0.32)';
+      seeThrough(g, offsetPolyline(pts, -size * 0.28 * toLight), size * 0.45, true);
+    });
     s.strokeStyle = 'rgba(0,0,0,0.3)';
-    strokePath(s, pts, Math.max(0.6, size * 0.06), true);
+    seeThrough(s, pts, Math.max(0.6, size * 0.06), true);
   });
 }
 
@@ -124,66 +172,62 @@ function drawLinocut(ctx: Ctx, pts: number[], color: string, size: number, opaci
   });
 }
 
-/** A fixed hash of a lattice point, 0..1. */
-function hash2(x: number, y: number, seed: number): number {
-  let h = (Math.imul(x | 0, 0x27d4eb2d) ^ Math.imul(y | 0, 0x165667b1) ^ seed) >>> 0;
-  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b) >>> 0;
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
-
-/** Photocopy: hard-edged, all-or-nothing toner with ragged edges and stray specks around the line. */
+/**
+ * Photocopy: hard-edged toner with a ragged fringe, a few dropouts inside and stray specks around the line. Built from
+ * small squares of toner (one path, one fill), so it costs about as much as a plain stroke.
+ */
 function drawPhotocopy(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number, smooth: boolean, pr?: Press): void {
-  const m = ctx.getTransform();
+  const rnd = mulberry32(seed);
   const k = scaleOf(ctx);
-  layered(ctx, pointsBounds(pts, size / 2 + size * 0.3 + 3), opacity,
-    (s) => {
-      s.strokeStyle = s.fillStyle = '#000';
-      s.filter = `blur(${Math.max(0.6, size * 0.14 * k)}px)`;
-      line(s, pts, size * 0.9, smooth, pr);
-      s.filter = 'none';
-    },
-    (s, b) => {
-      const [x0, y0, x1, y1] = b;
-      const w = x1 - x0, h = y1 - y0;
-      const img = s.getImageData(x0, y0, w, h);
-      const d = img.data;
-      const inv = m.inverse();
-      const grain = Math.max(1, 1.4 / k); // toner grain in drawing px, so it stays put when zoomed
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const i = (y * w + x) * 4;
-          const c = d[i + 3] / 255;
-          if (c <= 0) continue;
-          const px = x0 + x + 0.5, py = y0 + y + 0.5;
-          const lx = inv.a * px + inv.c * py + inv.e, ly = inv.b * px + inv.d * py + inv.f;
-          const n = hash2(Math.floor(lx / grain), Math.floor(ly / grain), seed);
-          const on = c + (n - 0.5) * 0.55 > 0.5 || (c > 0.05 && n > 0.993); // ragged edge, plus stray toner specks
-          d[i + 3] = on ? 255 : 0;
-        }
+  const grain = Math.max(1, 1.5 / k); // a toner grain is about a screen pixel and a half
+  layered(ctx, pointsBounds(pts, size / 2 + size * 0.3 + 3), opacity, (s) => {
+    s.strokeStyle = s.fillStyle = color;
+    line(s, pts, size * 0.78, smooth, pr);
+    s.beginPath();
+    let inPath = 0;
+    walk(pts, Math.max(grain, size * 0.06), (x, y, i, t) => {
+      if (inPath > 200) { s.fill(); s.beginPath(); inPath = 0; } // small batches fill faster than one huge path
+      inPath += 5;
+      const f = pr?.w ? lerpAt(pr.w, i, t) : 1;
+      const r = size * 0.39 * f;
+      for (let n = 0; n < 4; n++) { // the ragged fringe: toner just outside and inside the edge
+        const a = rnd() * Math.PI * 2, d = r + (rnd() - 0.35) * size * 0.14;
+        const q = grain * (1 + rnd() * 1.5);
+        s.rect(x + Math.cos(a) * d - q / 2, y + Math.sin(a) * d - q / 2, q, q);
       }
-      s.putImageData(img, x0, y0);
-      s.globalCompositeOperation = 'source-in';
-      s.fillStyle = color;
-      s.fillRect(x0, y0, w, h);
-      s.globalCompositeOperation = 'source-over';
+      if (rnd() < 0.12) { // a stray speck further out
+        const a = rnd() * Math.PI * 2, d = r + size * (0.15 + rnd() * 0.35);
+        s.rect(x + Math.cos(a) * d, y + Math.sin(a) * d, grain, grain);
+      }
     });
+    s.fill();
+    s.globalCompositeOperation = 'destination-out'; // dropouts where the toner didn't take
+    s.beginPath();
+    walk(pts, Math.max(grain * 2, size * 0.2), (x, y) => {
+      if (rnd() < 0.6) return;
+      const a = rnd() * Math.PI * 2, d = rnd() * size * 0.3;
+      const q = grain * (1 + rnd() * 2);
+      s.rect(x + Math.cos(a) * d, y + Math.sin(a) * d, q, q);
+    });
+    s.fill();
+    s.globalCompositeOperation = 'source-over';
+  });
 }
 
 /** Gouache: flat, opaque paint laid by bristles; the outer bristles run dry and break up. Slightly chalky. */
 function drawGouache(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number): void {
   const rnd = mulberry32(seed);
   const n = Math.max(3, Math.min(14, Math.round(size / 3)));
+  const from = live.on ? live.from : 0; // while drawing, each bit carries the dry-brush pattern on
   layered(ctx, pointsBounds(pts, size / 2 + 2), opacity,
     (s) => {
       s.strokeStyle = s.fillStyle = color;
       for (let j = 0; j < n; j++) {
         const f = -0.5 + (j + 0.5) / n;
         const edge = Math.max(0, Math.abs(f) * 2 - 0.45); // 0 in the middle, up to 0.55 at the edges
-        if (edge > 0) s.setLineDash([size * (0.8 + rnd() * 3), size * edge * (0.6 + rnd() * 1.8)]);
-        else s.setLineDash([]);
-        s.lineDashOffset = rnd() * size * 4;
-        strokePath(s, offsetPolyline(pts, f * size * 0.92), (size / n) * (edge > 0 ? 1.2 : 1.9), true);
+        const dash = size * (0.8 + rnd() * 3), gap = size * edge * (0.6 + rnd() * 1.8), offset = rnd() * size * 4;
+        if (edge > 0) { s.setLineDash([dash, gap]); s.lineDashOffset = offset + from; } else s.setLineDash([]);
+        strokePath(s, offsetPolyline(pts, f * size * 0.92), (size / n) * (edge > 0 ? 1.2 : 1.9), !live.on);
       }
       s.setLineDash([]);
     },
@@ -193,30 +237,42 @@ function drawGouache(ctx: Ctx, pts: number[], color: string, size: number, opaci
 /** Watercolor: a see-through wash whose pigment pools at the edges, with a little granulation. */
 function drawWatercolor(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number, smooth: boolean, pr?: Press): void {
   const k = scaleOf(ctx);
-  layered(ctx, pointsBounds(pts, size / 2 + size * 0.2 + 2), opacity * 0.8,
-    (s) => {
+  // While drawing, pieces are full strength and the preview fades them once (see live-stroke.ts), so joins don't bead.
+  layered(ctx, pointsBounds(pts, size / 2 + size * 0.2 + 2), live.on ? opacity : opacity * 0.8,
+    (s, b) => {
       s.strokeStyle = s.fillStyle = color;
-      s.filter = `blur(${Math.max(0.5, size * 0.05 * k)}px)`;
-      line(s, pts, size, smooth, pr);
-      s.filter = 'none';
+      soft(s, b, size * 0.05 * k, (g) => { g.strokeStyle = g.fillStyle = color; line(g, pts, size, smooth, pr); });
     },
     (s, b) => {
-      const [x0, y0, x1, y1] = b;
-      const w = x1 - x0, h = y1 - y0;
-      const soft = scratch('wc-soft', s.canvas.width, s.canvas.height);
-      const g = soft.getContext('2d')!;
-      g.setTransform(1, 0, 0, 1, 0, 0);
-      g.globalCompositeOperation = 'copy';
-      g.filter = `blur(${Math.max(1, size * 0.28 * k)}px)`;
-      g.drawImage(s.canvas, x0, y0, w, h, x0, y0, w, h);
-      g.filter = 'none';
-      g.globalCompositeOperation = 'source-over';
-      // The blurred copy is strong in the middle and weak at the edge: taking it away thins the middle, so the edge pools.
-      s.globalCompositeOperation = 'destination-out';
-      s.globalAlpha = 0.55;
-      s.drawImage(soft, x0, y0, w, h, x0, y0, w, h);
-      s.globalAlpha = 1;
-      s.globalCompositeOperation = 'source-over';
+      if (!live.on) {
+        // A softened copy is strong in the middle and weak at the edge: taking it away thins the middle, so the
+        // edge pools. It needs the whole stroke, so it waits for the pen to lift.
+        const [x0, y0, x1, y1] = b;
+        const w = x1 - x0, h = y1 - y0;
+        const copy = scratch('wc-copy', s.canvas.width, s.canvas.height);
+        const cg = copy.getContext('2d')!;
+        cg.setTransform(1, 0, 0, 1, 0, 0);
+        cg.globalCompositeOperation = 'copy';
+        cg.drawImage(s.canvas, x0, y0, w, h, x0, y0, w, h);
+        cg.globalCompositeOperation = 'source-over';
+        // The softened copy: drawn small and scaled back up.
+        const kk = Math.max(1, size * 0.28 * k * 1.3);
+        const sw = Math.ceil(w / kk) + 2, sh = Math.ceil(h / kk) + 2;
+        const small = scratch('wc-small', sw, sh);
+        const sg = small.getContext('2d')!;
+        sg.setTransform(1, 0, 0, 1, 0, 0);
+        sg.globalCompositeOperation = 'copy';
+        sg.imageSmoothingEnabled = true;
+        sg.drawImage(copy, x0, y0, w, h, 1, 1, w / kk, h / kk);
+        sg.globalCompositeOperation = 'source-over';
+        s.save();
+        s.setTransform(1, 0, 0, 1, 0, 0);
+        s.globalCompositeOperation = 'destination-out';
+        s.globalAlpha = 0.55;
+        s.imageSmoothingEnabled = true;
+        s.drawImage(small, 0, 0, sw, sh, x0 - kk, y0 - kk, sw * kk, sh * kk);
+        s.restore();
+      }
       tileOver(s, getSpeck(), seed, b, 'destination-out', 0.5);
     });
 }
@@ -225,39 +281,62 @@ function drawWatercolor(ctx: Ctx, pts: number[], color: string, size: number, op
 function drawCharcoal(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number, smooth: boolean, pr?: Press): void {
   const k = scaleOf(ctx);
   layered(ctx, pointsBounds(pts, size * 1.1 + 2), opacity,
-    (s) => {
-      s.strokeStyle = s.fillStyle = color;
+    (s, b) => {
       s.globalAlpha = 0.2;
-      s.filter = `blur(${Math.max(1, size * 0.2 * k)}px)`;
-      strokePath(s, pts, size * 1.3, smooth);
+      soft(s, b, size * 0.2 * k, (g) => { g.strokeStyle = g.fillStyle = color; seeThrough(g, pts, size * 1.3, smooth); });
       s.globalAlpha = 1;
-      s.filter = `blur(${Math.max(0.3, size * 0.04 * k)}px)`;
+      s.strokeStyle = s.fillStyle = color;
       line(s, pts, size * 0.85, smooth, pr);
-      s.filter = 'none';
     },
-    (s, b) => tileOver(s, getCharcoal(), seed, b, 'destination-in'));
+    (s, b) => { if (!live.on) applyCharcoalGrain(s, seed, b); }); // while drawing, the preview grains it once (live-stroke.ts)
 }
 
-/** Glitter: little turned flakes of the color, some catching the light, some in shadow. */
+/** Cuts charcoal's grain into device box b of `s`. Shared with the live preview so both grain the same way. */
+export function applyCharcoalGrain(s: Ctx, seed: number, b: [number, number, number, number]): void {
+  tileOver(s, getCharcoal(), seed, b, 'destination-in');
+}
+
+const FLAKE_PX = 16; // flake picture size; drawn scaled to each flake's size
+const FLAKE_TURNS = 6;
+const flakeCache = new Map<string, OffscreenCanvas[]>();
+/** Pre-drawn flakes for a color: a few turns, each plain, catching the light, and in shadow. Small LRU. */
+function flakesFor(color: string): OffscreenCanvas[] {
+  const hit = flakeCache.get(color);
+  if (hit) return hit;
+  const out: OffscreenCanvas[] = [];
+  for (const shade of ['', 'rgba(255,255,255,0.6)', 'rgba(0,0,0,0.3)']) {
+    for (let t = 0; t < FLAKE_TURNS; t++) {
+      const c = new OffscreenCanvas(FLAKE_PX, FLAKE_PX);
+      const g = c.getContext('2d')!;
+      g.translate(FLAKE_PX / 2, FLAKE_PX / 2);
+      g.rotate((t / FLAKE_TURNS) * Math.PI / 2);
+      const h = FLAKE_PX * 0.32;
+      g.fillStyle = color;
+      g.fillRect(-h, -h, h * 2, h * 2);
+      if (shade) { g.fillStyle = shade; g.fillRect(-h, -h, h * 2, h * 2); }
+      out.push(c);
+    }
+  }
+  flakeCache.set(color, out);
+  if (flakeCache.size > 8) flakeCache.delete(flakeCache.keys().next().value!);
+  return out;
+}
+
+/** Glitter: little turned flakes of the color, some catching the light, some in shadow (pre-drawn, stamped). */
 function drawGlitter(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number, pr?: Press): void {
   const rnd = mulberry32(seed);
-  walk(pts, Math.max(1, size * 0.08), (x, y, i, t) => {
+  const flakes = flakesFor(color);
+  ctx.globalAlpha = opacity;
+  walk(pts, Math.max(1.5, size * 0.12), (x, y, i, t) => {
     const f = pr?.w ? lerpAt(pr.w, i, t) : 1;
-    const count = 3 + Math.floor(rnd() * 4);
+    const count = 2 + Math.floor(rnd() * 4);
     for (let c = 0; c < count; c++) {
       const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * (size / 2) * f;
-      const side = Math.max(1.2, size * 0.1 * (0.5 + rnd()));
-      const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d;
-      ctx.save();
-      ctx.translate(px, py);
-      ctx.rotate(rnd() * Math.PI);
-      ctx.globalAlpha = opacity;
-      ctx.fillStyle = color;
-      ctx.fillRect(-side / 2, -side / 2, side, side);
+      const side = Math.max(1.6, size * 0.18 * (0.5 + rnd())); // the picture's flake fills about 2/3 of it
+      const turn = Math.floor(rnd() * FLAKE_TURNS);
       const glint = rnd();
-      if (glint < 0.3) { ctx.fillStyle = `rgba(255,255,255,${0.35 + rnd() * 0.5})`; ctx.fillRect(-side / 2, -side / 2, side, side); }
-      else if (glint > 0.75) { ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(-side / 2, -side / 2, side, side); }
-      ctx.restore();
+      const shade = glint < 0.3 ? 1 : glint > 0.75 ? 2 : 0;
+      ctx.drawImage(flakes[shade * FLAKE_TURNS + turn], x + Math.cos(a) * d - side / 2, y + Math.sin(a) * d - side / 2, side, side);
     }
   });
 }
@@ -266,11 +345,13 @@ function drawGlitter(ctx: Ctx, pts: number[], color: string, size: number, opaci
 function drawStitch(ctx: Ctx, pts: number[], color: string, size: number, opacity: number): void {
   const tw = Math.max(2, size * 0.38);
   const dash = Math.max(3, size * 1.4), gap = Math.max(2, size * 0.7);
+  const from = live.on ? live.from : 0; // while drawing, each bit carries the stitch pattern on
   const total = polylineLength(pts);
   ctx.globalAlpha = opacity;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.setLineDash([dash, gap]);
+  ctx.lineDashOffset = from;
   ctx.strokeStyle = color;
   strokePath(ctx, pts, tw, false);
   ctx.globalAlpha = opacity * 0.4;
@@ -280,15 +361,20 @@ function drawStitch(ctx: Ctx, pts: number[], color: string, size: number, opacit
   strokePath(ctx, pts, tw * 0.3, false);
   ctx.restore();
   ctx.setLineDash([]);
+  ctx.lineDashOffset = 0;
   ctx.globalAlpha = opacity * 0.55;
   ctx.fillStyle = '#2a2420';
+  const holes = new Path2D();
+  const r = Math.max(0.6, tw * 0.32);
   const hole = (dist: number) => {
+    if (dist < 0 || dist > total) return;
     const [x, y] = pointAtDistance(pts, dist);
-    ctx.beginPath();
-    ctx.arc(x, y, Math.max(0.6, tw * 0.32), 0, Math.PI * 2);
-    ctx.fill();
+    holes.moveTo(x + r, y);
+    holes.arc(x, y, r, 0, Math.PI * 2);
   };
-  for (let s = 0; s <= total; s += dash + gap) { hole(s); hole(Math.min(total, s + dash)); }
+  const period = dash + gap;
+  for (let p = Math.floor(from / period) * period; p <= from + total; p += period) { hole(p - from); hole(p + dash - from); }
+  ctx.fill(holes);
 }
 
 /** Staple: a metal staple from where the pen went down to where it lifted (a tap lays one flat). Color is not used. */
@@ -357,10 +443,126 @@ function drawCoffee(ctx: Ctx, pts: number[], size: number, opacity: number, seed
   }
 }
 
+/**
+ * Halftone: dots on a 45° grid fixed to the drawing, big near the middle of the stroke and shrinking toward its edges,
+ * like newspaper print. Each dot's size comes from how far its grid point is from the line, so only the dots are
+ * drawn (one path, one fill), never every pixel.
+ */
+function drawHalftone(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, pr?: Press): void {
+  const cell = halftoneCell(size);
+  const n = pts.length / 2;
+  if (n === 0) return;
+  const reach = size * 0.75; // coverage reaches zero this far from the line
+  const best = new Map<number, number>(); // grid point -> largest radius so far (key packs u, v)
+  const s2 = Math.SQRT2;
+  const consider = (ax: number, ay: number, bx: number, by: number, wa: number, wb: number) => {
+    const x0 = Math.min(ax, bx) - reach, x1 = Math.max(ax, bx) + reach, y0 = Math.min(ay, by) - reach, y1 = Math.max(ay, by) + reach;
+    // grid point (u, v): x = (u - v) * cell / √2, y = (u + v) * cell / √2
+    const u0 = Math.floor((x0 + y0) / s2 / cell), u1 = Math.ceil((x1 + y1) / s2 / cell);
+    const v0 = Math.floor((y0 - x1) / s2 / cell), v1 = Math.ceil((y1 - x0) / s2 / cell);
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    for (let u = u0; u <= u1; u++) {
+      for (let v = v0; v <= v1; v++) {
+        const x = ((u - v) * cell) / s2, y = ((u + v) * cell) / s2;
+        if (x < x0 || x > x1 || y < y0 || y > y1) continue;
+        const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
+        const w = wa + (wb - wa) * t;
+        const d = Math.hypot(x - (ax + dx * t), y - (ay + dy * t)) / w;
+        const cov = d <= size * 0.2 ? 1 : Math.max(0, 1 - (d - size * 0.2) / (reach - size * 0.2));
+        if (cov <= 0) continue;
+        const r = cov * cov * (3 - 2 * cov) * 0.75 * cell * Math.SQRT1_2; // full ink: neighbouring dots just touch
+        const key = u * 1048576 + v;
+        if (r > (best.get(key) ?? 0)) best.set(key, r);
+      }
+    }
+  };
+  const wAt = (i: number) => (pr?.w ? Math.max(0.05, at(pr.w, i)) : 1); // pen pressure narrows the stroke
+  if (n === 1) consider(pts[0], pts[1], pts[0], pts[1], wAt(0), wAt(0));
+  for (let i = 1; i < n; i++) consider(pts[i * 2 - 2], pts[i * 2 - 1], pts[i * 2], pts[i * 2 + 1], wAt(i - 1), wAt(i));
+  const path = new Path2D();
+  const minR = 0.25 / scaleOf(ctx);
+  for (const [key, r] of best) {
+    if (r < minR) continue;
+    const v = ((key % 1048576) + 1048576 + 524288) % 1048576 - 524288, u = Math.round((key - v) / 1048576);
+    const x = ((u - v) * cell) / s2, y = ((u + v) * cell) / s2;
+    path.moveTo(x + r, y);
+    path.arc(x, y, r, 0, Math.PI * 2);
+  }
+  ctx.globalAlpha = opacity;
+  ctx.fillStyle = color;
+  ctx.fill(path);
+}
+
+/** One strip of tape from a to b: see-through, with torn ends and fine lengthwise streaks. Strip k has its own randomness. */
+export function drawTapeStrip(ctx: Ctx, ax: number, ay: number, bx: number, by: number, color: string, size: number, opacity: number, seed: number, k: number): void {
+  const rnd = mulberry32((seed + Math.imul(k + 1, 0x9e3779b1)) >>> 0);
+  const hw = size / 2;
+  const tooth = Math.max(1.5, size * 0.07);
+  let len = Math.hypot(bx - ax, by - ay);
+  let ux = 1, uy = 0;
+  if (len > 1e-6) { ux = (bx - ax) / len; uy = (by - ay) / len; } else len = 0;
+  const nx = -uy, ny = ux;
+  const over = hw * 0.35; // tape runs a little past where the pen started and lifted
+  const sx = ax - ux * over, sy = ay - uy * over, ex = bx + ux * over, ey = by + uy * over;
+  const outline = new Path2D();
+  const end = (cx: number, cy: number, dir: number) => {
+    const teeth = Math.max(3, Math.round(size / (tooth * 2.2)));
+    for (let t = 0; t <= teeth; t++) {
+      const f = -1 + (2 * t) / teeth;
+      const j = (t % 2 ? 1 : -0.3) * tooth * (0.6 + rnd() * 0.8) * dir;
+      outline.lineTo(cx + nx * hw * f * -dir + ux * j, cy + ny * hw * f * -dir + uy * j);
+    }
+  };
+  outline.moveTo(sx + nx * hw, sy + ny * hw);
+  outline.lineTo(ex + nx * hw, ey + ny * hw);
+  end(ex, ey, 1);
+  outline.lineTo(sx - nx * hw, sy - ny * hw);
+  end(sx, sy, -1);
+  outline.closePath();
+  ctx.globalAlpha = opacity * 0.72;
+  ctx.fillStyle = color;
+  ctx.fill(outline);
+  // Streaks and edges stay inside the strip by construction, so no clipping is needed.
+  const streaks = new Path2D();
+  for (let t = 0; t < 4; t++) {
+    const f = -0.8 + rnd() * 1.6;
+    streaks.moveTo(sx + ux * tooth * 1.5 + nx * hw * f, sy + uy * tooth * 1.5 + ny * hw * f);
+    streaks.lineTo(ex - ux * tooth * 1.5 + nx * hw * f, ey - uy * tooth * 1.5 + ny * hw * f);
+  }
+  ctx.globalAlpha = opacity * 0.18;
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = Math.max(0.6, size * 0.03);
+  ctx.stroke(streaks);
+  const edges = new Path2D();
+  const e = Math.max(0.5, size * 0.03);
+  edges.moveTo(sx + ux * tooth + nx * (hw - e), sy + uy * tooth + ny * (hw - e)); edges.lineTo(ex - ux * tooth + nx * (hw - e), ey - uy * tooth + ny * (hw - e));
+  edges.moveTo(sx + ux * tooth - nx * (hw - e), sy + uy * tooth - ny * (hw - e)); edges.lineTo(ex - ux * tooth - nx * (hw - e), ey - uy * tooth - ny * (hw - e));
+  ctx.globalAlpha = opacity * 0.25;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = e * 2;
+  ctx.stroke(edges);
+}
+
+/** The corner points tape lays its strips between. */
+export const tapeRuns = (pts: number[], size: number) => simplifyPolyline(pts, Math.max(6, size * 0.75));
+
+/**
+ * Tape: straight, see-through strips with torn ends, one per straight run of the stroke (a near-straight stroke is
+ * one strip; a corner starts a new one, laid over the last so the overlap shows).
+ */
+function drawTape(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number): void {
+  const runs = tapeRuns(pts, size);
+  const n = runs.length / 2;
+  if (n === 1) { drawTapeStrip(ctx, runs[0], runs[1], runs[0], runs[1], color, size, opacity, seed, 0); return; }
+  for (let i = 1; i < n; i++) drawTapeStrip(ctx, runs[i * 2 - 2], runs[i * 2 - 1], runs[i * 2], runs[i * 2 + 1], color, size, opacity, seed, i - 1);
+}
+
 /** Draws the mixed-media brushes; false for the others. */
 export function drawMixedBrush(ctx: Ctx, brush: BrushId, pts: number[], color: string, size: number, opacity: number,
   seed: number, smooth: boolean, pr?: Press): boolean {
   switch (brush) {
+    case 'halftone': drawHalftone(ctx, pts, color, size, opacity, pr); return true;
+    case 'tape': drawTape(ctx, pts, color, size, opacity, seed); return true;
     case 'fold': drawFold(ctx, pts, size, opacity); return true;
     case 'riso': drawRiso(ctx, pts, color, size, opacity, seed, smooth, pr); return true;
     case 'linocut': drawLinocut(ctx, pts, color, size, opacity, seed, smooth, pr); return true;
