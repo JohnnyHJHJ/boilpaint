@@ -28,3 +28,24 @@ export function fitImageSize(iw: number, ih: number, maxW: number, maxH: number)
   const scale = Math.min(1, maxW / iw, maxH / ih);
   return [Math.round(iw * scale), Math.round(ih * scale)];
 }
+
+/** How an imported picture or video sits on the canvas. */
+export type PlaceMode = 'fit' | 'fill' | 'original';
+export const PLACE_LABELS: Record<PlaceMode, string> = { fit: 'Fit', fill: 'Fill', original: 'Original size' };
+
+/**
+ * Size and top-left of a picture of iw x ih on a cw x ch canvas, centered. fit: the whole picture shows (enlarged or
+ * shrunk); fill: covers the canvas, edges hang over; original: as is, only shrunk when bigger than the canvas.
+ */
+export function placeSize(iw: number, ih: number, cw: number, ch: number, mode: PlaceMode): { w: number; h: number; x: number; y: number } {
+  const fit = Math.min(cw / iw, ch / ih);
+  const scale = mode === 'fill' ? Math.max(cw / iw, ch / ih) : mode === 'fit' ? fit : Math.min(1, fit);
+  const w = Math.round(iw * scale), h = Math.round(ih * scale);
+  return { w, h, x: Math.round((cw - w) / 2), y: Math.round((ch - h) / 2) };
+}
+
+/** A canvas the shape of an iw x ih picture, sized like the presets (long side 1920). */
+export function matchCanvasSize(iw: number, ih: number): [number, number] {
+  const k = 1920 / Math.max(iw, ih);
+  return clampCanvasSize(iw * k, ih * k);
+}
