@@ -86,3 +86,16 @@ describe('frame picture signature', () => {
     expect(sameSig(frameSig(p, 0), frameSig(q, 0))).toBe(false);
   });
 });
+
+describe('copy forward', () => {
+  test('copying only one layer: that layer carries over, other animated layers start blank', () => {
+    const p = three();
+    const l1 = p.layers[0] as DrawingLayer & { frames: StrokeItem[][] };
+    const l2 = { ...l1, id: 'L2', frames: [[stroke('x')], [stroke('y')], [stroke('z')]] };
+    const q = { ...p, layers: [l1, l2] };
+    const r = insertFrame(q, 1, true, l1.id, 'L2');
+    const f = (i: number) => (r.layers[i] as typeof l1).frames.map((fr) => fr.map((s) => s.id).join('') || '-');
+    expect(f(0)).toEqual(['a', 'b', '-', 'c']);
+    expect(f(1)).toEqual(['x', 'y', 'y', 'z']);
+  });
+});

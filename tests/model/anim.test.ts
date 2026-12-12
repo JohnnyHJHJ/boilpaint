@@ -75,3 +75,17 @@ describe('anim model', () => {
     expect(layer0(s).frames).toHaveLength(5);
   });
 });
+
+describe('copy a frame forward', () => {
+  test('copying only the layer you are on leaves the other animated layers blank on the new frame', () => {
+    const p0 = base();
+    let p = insertFrame(p0, 0, false, p0.activeLayerId); // layer 1 animated, 2 frames
+    const bg = { ...layer0(p), id: 'L2', name: 'Two', frames: [[stroke('b1')], [stroke('b2')]] } as DrawingLayer;
+    p = { ...p, layers: [p.layers[0], bg] };
+    const all = insertFrame(p, 0, true, p.activeLayerId);
+    expect((all.layers[1] as DrawingLayer).frames!.map((f) => f.map((i) => i.id))).toEqual([['b1'], ['b1'], ['b2']]);
+    const one = insertFrame(p, 0, true, p.activeLayerId, p.activeLayerId);
+    expect(layer0(one).frames!.map((f) => f.map((i) => i.id))).toEqual([['s1'], ['s1'], []]);
+    expect((one.layers[1] as DrawingLayer).frames!.map((f) => f.map((i) => i.id))).toEqual([['b1'], [], ['b2']]);
+  });
+});

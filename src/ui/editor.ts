@@ -228,11 +228,13 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   const frameList = el('div', 'bp-frames');
   const addFrameBtn = el('button', 'bp-fbtn', '+');
   addFrameBtn.type = 'button'; addFrameBtn.title = 'New blank frame after this one';
+  const dupFrameBtn = el('button', 'bp-fbtn bp-dupframe', '⧉');
+  dupFrameBtn.type = 'button'; dupFrameBtn.title = 'New frame, copying this one'; dupFrameBtn.setAttribute('aria-label', dupFrameBtn.title);
   const moreFrameBtn = el('button', 'bp-fbtn', '⋯');
   moreFrameBtn.type = 'button'; moreFrameBtn.title = 'Frame options';
   const animViewBtn = el('button', 'bp-fbtn bp-animview-btn', '▴');
   animViewBtn.type = 'button'; animViewBtn.title = 'Animation view'; animViewBtn.setAttribute('aria-label', 'Animation view');
-  frameBar.append(playBtn, frameList, addFrameBtn, moreFrameBtn, animViewBtn);
+  frameBar.append(playBtn, frameList, addFrameBtn, dupFrameBtn, moreFrameBtn, animViewBtn);
 
   // ‹ 3/24 ›: steps through the frames from just under the canvas, where the pen already is.
   const stepper = el('div', 'bp-framestep');
@@ -244,6 +246,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   };
   const stepLabel = el('span', 'bp-framestep-n');
   stepper.append(stepBtn('‹', 'Previous frame', -1), stepLabel, stepBtn('›', 'Next frame', 1));
+
+  const COPY_LAYER_KEY = 'boilpaint.copylayer.v1';
+  let copyOnlyLayer = safeStorage()?.getItem(COPY_LAYER_KEY) === '1';
 
   // Animation view: a zoomable timeline with frame pictures docked along the bottom (replaces the small bar).
   const ANIMVIEW_KEY = 'boilpaint.animview.v1';
@@ -271,6 +276,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     go: (f) => goFrame(f),
     togglePlay: () => (playing ? stopPlay() : startPlay()),
     add: () => addFrame(false),
+    copy: () => addFrame(true),
     menu: (f, anchor) => openFrameMenu(f, anchor),
     more: (anchor) => { if (popover.isFor(anchor)) { popover.close(); return; } stopPlay(); popover.open(anchor, framePanel(), 'above'); },
     leave: () => setAnimView(false),
@@ -466,7 +472,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     stopPlay();
     const active = getLayer(full, full.activeLayerId);
     if (active?.kind !== 'drawing' && !full.layers.some(isAnimated)) { say('Pick a drawing layer to animate'); return; }
-    commitFull(insertFrame(full, cur, copy, full.activeLayerId));
+    commitFull(insertFrame(full, cur, copy, full.activeLayerId, copy && copyOnlyLayer ? full.activeLayerId : undefined));
     goFrame(cur + 1);
     if (frameCount(full) === 2 && !copy) say('Frame 2 — the layer you draw on is now animated');
   }
@@ -481,7 +487,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     playBtn.title = playing ? 'Pause' : 'Play';
     playBtn.disabled = !canPlay();
     moreFrameBtn.disabled = false;
-    addFrameBtn.disabled = n >= MAX_ANIM_FRAMES;
+    addFrameBtn.disabled = dupFrameBtn.disabled = n >= MAX_ANIM_FRAMES;
     const key = `${n}`;
     if (key !== lastFramesKey) {
       lastFramesKey = key;
@@ -505,6 +511,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   }
   playBtn.addEventListener('click', () => (playing ? stopPlay() : startPlay()));
   addFrameBtn.addEventListener('click', () => addFrame(false));
+  dupFrameBtn.addEventListener('click', () => addFrame(true));
   moreFrameBtn.addEventListener('click', () => {
     if (popover.isFor(moreFrameBtn)) { popover.close(); return; }
     stopPlay();
@@ -634,6 +641,11 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const n = frameCount(full), a = animOf(full);
     box.appendChild(el('div', 'bp-panel-title', `${n} frame${n === 1 ? '' : 's'}`));
     box.appendChild(el('p', 'bp-note', 'Tap the frame you are on for Duplicate, Delete, Move, Copy and color tags.'));
+    box.appendChild(el('div', 'bp-row-label bp-sub', '⧉ New frame copies'));
+    box.appendChild(chips(['all', 'layer'], { all: 'Every layer', layer: 'Layer you’re on' }, copyOnlyLayer ? 'layer' : 'all', (v) => {
+      copyOnlyLayer = v === 'layer';
+      try { safeStorage()?.setItem(COPY_LAYER_KEY, copyOnlyLayer ? '1' : '0'); } catch { /* ignore */ }
+    }));
     box.appendChild(el('div', 'bp-row-label bp-sub', 'Onion skin'));
     box.appendChild(chips(['off', 'on'], { off: 'Off', on: 'On' }, a.onion ? 'on' : 'off', (v) => setAnimSetting({ onion: v === 'on' })));
     box.appendChild(el('div', 'bp-row-label bp-sub', 'Speed (drawings per second)'));
