@@ -124,14 +124,14 @@ export function setAnimated(p: Project, layerId: string, on: boolean, keep = 0):
  * Inserts a frame after `after`: blank, or a copy of frame `after`. The layer being drawn on becomes animated if it
  * wasn't (so adding frame 2 "just works"); still layers stay the same on every frame.
  */
-export function insertFrame(p: Project, after: number, copy: boolean, activeLayerId: string): Project {
+export function insertFrame(p: Project, after: number, copy: boolean, activeLayerId: string, onlyLayer?: string): Project {
   const n = frameCount(p);
   const a = Math.max(0, Math.min(n - 1, after));
-  return insertFrameAt(p, a + 1, copy ? a : null, activeLayerId);
+  return insertFrameAt(p, a + 1, copy ? a : null, activeLayerId, onlyLayer);
 }
 
-/** Inserts a frame at position `at` (0..count): blank, or a copy of frame `copyOf`. */
-export function insertFrameAt(p: Project, at: number, copyOf: number | null, activeLayerId: string): Project {
+/** Inserts a frame at position `at` (0..count): blank, or a copy of frame `copyOf` (of every layer, or only of layer `onlyLayer`). */
+export function insertFrameAt(p: Project, at: number, copyOf: number | null, activeLayerId: string, onlyLayer?: string): Project {
   const n = frameCount(p);
   if (n >= MAX_ANIM_FRAMES) return p;
   let q = p;
@@ -147,7 +147,7 @@ export function insertFrameAt(p: Project, at: number, copyOf: number | null, act
       if (isVideo(l)) { const frames = l.frames.slice(); frames.splice(i, 0, frames[Math.max(0, i - 1)]); return { ...l, frames, asset: frames[0] }; } // footage holds
       if (!isAnimated(l)) return l;
       const frames = l.frames.slice();
-      frames.splice(i, 0, copyOf === null ? [] : l.frames[copyOf] ?? []);
+      frames.splice(i, 0, copyOf === null || (onlyLayer !== undefined && l.id !== onlyLayer) ? [] : l.frames[copyOf] ?? []);
       return { ...l, frames };
     }),
   });

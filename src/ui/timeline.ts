@@ -39,6 +39,8 @@ export interface TimelineHost {
   go(f: number): void;
   togglePlay(): void;
   add(): void;
+  /** New frame after this one, copying it. */
+  copy(): void;
   /** Tapped the frame you are on: open its menu next to `anchor`. */
   menu(f: number, anchor: HTMLElement): void;
   more(anchor: HTMLElement): void;
@@ -67,6 +69,8 @@ export function buildTimeline(host: TimelineHost): Timeline {
   play.type = 'button';
   const add = el('button', 'bp-fbtn', '+');
   add.type = 'button'; add.title = 'New blank frame after this one';
+  const dup = el('button', 'bp-fbtn bp-dupframe', '⧉');
+  dup.type = 'button'; dup.title = 'New frame, copying this one'; dup.setAttribute('aria-label', dup.title);
   const more = el('button', 'bp-fbtn', '⋯');
   more.type = 'button'; more.title = 'Onion skin and speed';
   const leave = el('button', 'bp-fbtn bp-tl-leave');
@@ -74,7 +78,7 @@ export function buildTimeline(host: TimelineHost): Timeline {
   leave.textContent = '▾';
   const readout = el('div', 'bp-tl-readout');
   const btns = el('div', 'bp-tl-btns');
-  btns.append(play, add, more, leave);
+  btns.append(play, add, dup, more, leave);
   side.append(btns, readout);
 
   const main = el('div', 'bp-tl-main');
@@ -261,6 +265,7 @@ export function buildTimeline(host: TimelineHost): Timeline {
 
   play.addEventListener('click', () => host.togglePlay());
   add.addEventListener('click', () => host.add());
+  dup.addEventListener('click', () => host.copy());
   more.addEventListener('click', () => host.more(more));
   leave.addEventListener('click', () => host.leave());
   const ro = new ResizeObserver(() => { if (root.isConnected) { layout(); scrollTo(host.current()); } });
