@@ -182,7 +182,7 @@ export class Compositor {
       this.updateLayer(st, layer.items, frames, assets);
     }
     // Other frames of animated layers stay cached (most recently shown first) while they fit CEL_CACHE_BYTES.
-    const keepCels = Math.max(2, Math.floor(CEL_CACHE_BYTES / (p.width * p.height * 8)));
+    const keepCels = Math.max(3, Math.floor(CEL_CACHE_BYTES / (p.width * p.height * 8))); // at least the one shown, the last and the next
     const spare: string[] = [];
     for (const key of this.layers.keys()) {
       if (liveLayers.has(key)) continue;
@@ -198,6 +198,30 @@ export class Compositor {
       this.celUse.delete(key);
     }
     for (const [id, tex] of this.images) if (!liveAssets.has(id)) { gl.deleteTexture(tex); this.images.delete(id); }
+  }
+
+  /**
+   * Builds the animated layers of another frame (the next one, during playback) without showing it: their strokes are
+   * drawn and uploaded now, in the spare time between frames, so switching to that frame later is quick. It stays in
+   * the frame cache like a frame that was shown.
+   */
+  prepare(p: Project, assets: AssetCache): void {
+    const shown = this.project;
+    if (this.disposed || !shown || p.width !== shown.width || p.height !== shown.height) return;
+    const frames = Math.max(1, Math.floor(p.timing.frames));
+    this.project = p; // updateLayer and bake read the size and paper from here
+    try {
+      for (const layer of p.layers) {
+        if (!layer.visible || layer.kind !== 'drawing' || !layer.frames) continue;
+        const key = Compositor.stateKey(layer);
+        this.celUse.set(key, ++this.useClock);
+        let st = this.layers.get(key);
+        if (!st) { st = { raster: new RunRaster(p.width, p.height), textures: new Map(), runs: [], bake: null }; this.layers.set(key, st); }
+        this.updateLayer(st, layer.items, frames, assets);
+      }
+    } finally {
+      this.project = shown;
+    }
   }
 
   /**

@@ -117,6 +117,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let cur = 0; // animation frame shown
   let p = atFrame(full, cur);
   const history = new History(full, 100);
+  let preparedFor = -1; // the frame whose next one was built ahead during playback
   let playing = false, playT0 = 0, playV0 = 0; // playback clock: started at playT0 from video frame playV0
   let onion: { key: string; canvas: OffscreenCanvas | null } | null = null; // cached onion-skin image
   const settings = loadSettings();
@@ -452,6 +453,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     endSelection(true);
     popover.close();
     playing = true;
+    preparedFor = -1;
     playT0 = performance.now();
     playV0 = cur * animHold(animOf(full));
     overlayDirty = true;
@@ -2161,6 +2163,12 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       const f = animFrameAt(v, animOf(full));
       if (f !== cur) goFrame(f, true);
       else if (stickerKey(stickerClock()) !== lastStickerKey) pushGL(); // a sticker's own frame moved on
+      else if (preparedFor !== cur && !glLost && !exporting) {
+        // In the gap before the next drawing is due, build it, so showing it is just a switch (long animations
+        // stutter otherwise: a frame's strokes are drawn and uploaded the moment it comes up).
+        preparedFor = cur;
+        compositor.prepare(atFrame(full, (cur + 1) % frameCount(full)), deps.assets);
+      }
     }
     const bf = boilFrameAt(Math.floor((now * 24) / 1000), p.timing);
     if (glLost || exporting) {
