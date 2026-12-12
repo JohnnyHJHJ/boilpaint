@@ -1,4 +1,5 @@
-import type { BoilSetting, BoilType, BrushId, Inside } from '../model/types';
+import type { BoilSetting, BoilType, BrushId, Inside, InsideBlend } from '../model/types';
+import { PAPER_LABELS, PAPER_TYPES, paperTile } from '../render/paper';
 import { DEFAULT_INSIDE, INSIDE_BLENDS, validInside } from '../model/merge';
 import { BOIL_LABELS, BOIL_TYPES, MAX_STRENGTH } from '../render/shaders';
 import type { StrokeItem } from '../model/types';
@@ -203,7 +204,7 @@ export function chips<T extends string>(options: T[], labels: Record<T, string>,
 const NO_ASSETS: AssetCache = { get: () => undefined };
 
 /** A small still (unboiled) sample squiggle of the brush, drawn with the real brush code (W×H CSS px). */
-export function preview(brush: BrushId | 'eraser', s: BrushSettings, color: string, curve?: () => PressureCurve, W = 232, H = 56): HTMLCanvasElement {
+export function preview(brush: BrushId | 'eraser', s: BrushSettings, color: string, curve?: () => PressureCurve, W = 232, H = 56, color2?: string): HTMLCanvasElement {
   const dpr = window.devicePixelRatio || 1;
   const c = el('canvas', 'bp-preview');
   c.width = Math.round(W * dpr); c.height = Math.round(H * dpr);
@@ -217,6 +218,7 @@ export function preview(brush: BrushId | 'eraser', s: BrushSettings, color: stri
       id: 'preview', kind: 'stroke', brush: brush === 'eraser' ? 'pen' : brush, color: brush === 'eraser' ? '#c9ccd6' : color,
       size, opacity: s.opacity, points: pts, boil: s.boil, seed: 7, transform: [dpr, 0, 0, dpr, 0, 0],
     };
+    if (brush === 'torn2') { item.inside = s.inside; if (color2) item.color2 = color2; }
     if (curve && brush !== 'eraser') {
       // a light-heavy-light press along the sample, so pressure settings show
       const press = Array.from({ length: pts.length / 2 }, (_, i) => 0.08 + 0.92 * Math.sin((i / (pts.length / 2 - 1)) * Math.PI));
@@ -257,11 +259,11 @@ export function brushTile(b: BrushId, s: BrushSettings, color: string,
 }
 
 /** Settings popover body for a brush (size, opacity, boil type, strength) or the eraser (size only). */
-export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: string, onChange: () => void, pressure?: CurveHost): HTMLElement {
+export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: string, onChange: () => void, pressure?: CurveHost, color2 = '#ffffff'): HTMLElement {
   const root = el('div', 'bp-panel');
   const head = el('div', 'bp-panel-title', LABELS[brush]);
   root.appendChild(head);
-  const pv = preview(brush, s, sampleColor(color, cssVar('--bp-panel', '#ffffff'), cssVar('--bp-ink', '#3c2e5c')), pressure?.curve) as HTMLCanvasElement & { redraw(): void };
+  const pv = preview(brush, s, sampleColor(color, cssVar('--bp-panel', '#ffffff'), cssVar('--bp-ink', '#3c2e5c')), pressure?.curve, undefined, undefined, color2) as HTMLCanvasElement & { redraw(): void };
   root.appendChild(pv);
   const changed = () => { pv.redraw(); onChange(); };
 
@@ -277,6 +279,8 @@ export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: s
   const op = slider('Opacity', 1, 100, Math.round(s.opacity * 100), (v) => { s.opacity = v / 100; op.out.textContent = v + '%'; changed(); });
   op.out.textContent = Math.round(s.opacity * 100) + '%';
   root.appendChild(op.row);
+  root.appendChild(mergeSwitch(s, changed));
+  if (brush === 'torn2') root.appendChild(insideSection(s, color2, changed));
 
   root.appendChild(el('div', 'bp-row-label bp-sub', 'Boil'));
   root.appendChild(chips(BOIL_TYPES, BOIL_LABELS, s.boil.type, (t) => {
@@ -290,6 +294,61 @@ export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: s
   root.appendChild(strength.row);
   if (pressure && !NO_PRESSURE_BRUSHES.includes(brush)) root.appendChild(pressureSection(brush, s, pressure, changed));
   return root;
+}
+
+/** Merge: new strokes join overlapping ones of the same look (one shape, no darker overlaps, one torn outline). */
+function mergeSwitch(s: BrushSettings, changed: () => void): HTMLElement {
+  const row = el('label', 'bp-row bp-switch');
+  row.title = 'Overlapping strokes of this brush and color become one shape';
+  row.appendChild(el('span', 'bp-row-label', 'Merge'));
+  const pic = el('span', 'bp-merge-pic');
+  pic.innerHTML = '<svg viewBox="0 0 34 16" aria-hidden="true"><circle cx="10" cy="8" r="6.5"/><circle cx="20" cy="8" r="6.5"/></svg>';
+  const box = el('input', 'bp-toggle');
+  box.type = 'checkbox';
+  box.checked = s.merge;
+  const show = () => pic.classList.toggle('on', s.merge);
+  box.addEventListener('change', () => { s.merge = box.checked; show(); changed(); });
+  show();
+  row.append(pic, box);
+  return row;
+}
+
+const BLEND_LABELS: Record<InsideBlend, string> = { normal: 'Normal', multiply: 'Multiply', screen: 'Screen', add: 'Add', overlay: 'Overlay' };
+
+/** A torn two-tone piece's middle: second color or a paper tinted with it, how strong, and how it blends. */
+function insideSection(s: BrushSettings, color2: string, changed: () => void): HTMLElement {
+  const ins = (s.inside ??= { ...DEFAULT_INSIDE });
+  const sec = el('div', 'bp-inside');
+  sec.appendChild(el('div', 'bp-row-label bp-sub', 'Inside'));
+  const fills = el('div', 'bp-inside-fills');
+  const all: HTMLButtonElement[] = [];
+  for (const f of ['color', ...PAPER_TYPES] as Inside['fill'][]) {
+    const b = el('button', 'bp-inside-fill');
+    b.type = 'button';
+    b.title = f === 'color' ? 'Second color' : `${PAPER_LABELS[f]} paper in the second color`;
+    b.setAttribute('aria-label', b.title);
+    const c = el('canvas');
+    c.width = c.height = 56;
+    const g = c.getContext('2d')!;
+    g.fillStyle = color2;
+    g.fillRect(0, 0, 56, 56);
+    if (f !== 'color') {
+      g.globalCompositeOperation = 'multiply';
+      g.fillStyle = g.createPattern(paperTile(f), 'repeat')!;
+      g.fillRect(0, 0, 56, 56);
+    }
+    b.appendChild(c);
+    b.classList.toggle('on', ins.fill === f);
+    b.addEventListener('click', () => { ins.fill = f; all.forEach((x) => x.classList.toggle('on', x === b)); changed(); });
+    all.push(b);
+    fills.appendChild(b);
+  }
+  sec.appendChild(fills);
+  const op = slider('Opacity', 5, 100, Math.round(ins.opacity * 100), (v) => { ins.opacity = v / 100; op.out.textContent = v + '%'; changed(); });
+  op.out.textContent = Math.round(ins.opacity * 100) + '%';
+  sec.appendChild(op.row);
+  sec.appendChild(chips(INSIDE_BLENDS, BLEND_LABELS, ins.blend, (b) => { ins.blend = b; changed(); }));
+  return sec;
 }
 
 /** Pen pressure: how much it changes size and opacity (per brush), and the curve (shared). Folded until opened. */

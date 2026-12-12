@@ -1,6 +1,6 @@
 import { FILL_EFFECTS, LASSO_LABELS } from '../model/mixed-media';
 import type { BoilType, BrushId } from '../model/types';
-import { colorSetView } from './palette-panel';
+import { colorPair, colorSetView } from './palette-panel';
 import { ICONS } from './icons';
 import type { StudioHost } from './studio';
 import { cssVar } from './theme';
@@ -125,9 +125,10 @@ export function buildCompact(host: CompactHost): Compact {
   current.title = 'Any color (color wheel)';
   current.setAttribute('aria-label', 'Current color, open the color wheel');
   current.addEventListener('click', () => host.openWheel(current));
-  const sets = colorSetView((c) => host.setColor(c), host.color);
+  const sets = colorSetView((c) => host.setColor(c), host.editColor);
+  const pair = colorPair(host);
   sets.root.classList.add('bp-c-sets');
-  colorHead.append(current);
+  colorHead.append(current, pair.root);
   const colors = el('div', 'bp-c-colors');
   colors.append(colorHead, sets.root);
   // the set switcher sits next to the current color, the swatches below
@@ -217,7 +218,8 @@ export function buildCompact(host: CompactHost): Compact {
     if (!brushRow.hidden && brushGate.changed(k)) for (const [, c] of brushBtns) repaint(c);
   }
   function refreshColor(): void {
-    current.style.background = host.color();
+    current.style.background = host.editColor();
+    pair.refresh();
     paintRows();
     sets.mark();
   }

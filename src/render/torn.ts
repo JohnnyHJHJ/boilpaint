@@ -35,7 +35,7 @@ function noiseTile(): Float32Array {
   if (noise) return noise;
   const rnd = mulberry32(90210);
   const out = new Float32Array(NT * NT);
-  for (const [cell, amp] of [[16, 0.6], [4, 0.3], [2, 0.1]] as const) {
+  for (const [cell, amp] of [[32, 0.45], [8, 0.3], [2, 0.25]] as const) { // wander, ragged bites, fibres
     const g = NT / cell;
     const grid = new Float32Array(g * g).map(() => rnd() * 2 - 1);
     for (let y = 0; y < NT; y++) {
@@ -180,11 +180,13 @@ export function drawTorn(ctx: Ctx, members: StrokeItem[], cuts: EraseItem[][], p
   const raw = can('torn-raw', W, H);
   sweep(raw.getContext('2d')!, members, cuts, ox, oy, 0, assets);
   const paper = can('torn-paper', W, H), face = can('torn-face', W, H);
-  tear(raw, W, H, ox, oy, rough, 0.3, seed, [[paper, 0.45], [face, 0.6]]);
+  tear(raw, W, H, ox, oy, rough, 0.38, seed, [[paper, 0.45]]);
+  tear(raw, W, H, ox, oy, rough, 0.6, seed + 3, [[face, 0.62]]); // the colored face tears on its own line: an uneven white rim
   const holeRim = can('torn-holerim', W, H), holeFace = can('torn-holeface', W, H);
   const rawH = can('torn-raw', W, H);
   sweep(rawH.getContext('2d')!, members, cuts, ox, oy, band, assets);
-  tear(rawH, W, H, ox, oy, rough, 0.3, seed + 7, [[holeFace, 0.4], [holeRim, 0.55]]);
+  tear(rawH, W, H, ox, oy, rough, 0.6, seed + 7, [[holeFace, 0.38]]);
+  tear(rawH, W, H, ox, oy, rough, 0.38, seed + 11, [[holeRim, 0.55]]);
 
   const out = can('torn-out', W, H);
   const o = out.getContext('2d')!;
@@ -213,6 +215,28 @@ export function drawTorn(ctx: Ctx, members: StrokeItem[], cuts: EraseItem[][], p
     cut(col, holeFace, 'destination-out');
     fillWith(col, W, H, top.color);
     o.drawImage(col, 0, 0);
+    // pale flecks of paper fibre in the color, thickest near the torn edges
+    const fl = can('torn-fleck', W, H);
+    const fg = fl.getContext('2d')!;
+    const rnd = mulberry32(seed ^ 0x5bd1e995);
+    fg.fillStyle = '#fbf8ef';
+    const count = Math.min(4000, Math.round((W * H) / 260));
+    for (let i = 0; i < count; i++) {
+      const x = rnd() * W, y = rnd() * H, l = (0.6 + rnd() * 2.2) * Math.max(1, sc), a = rnd() * Math.PI;
+      fg.globalAlpha = 0.35 + rnd() * 0.5;
+      fg.beginPath();
+      fg.ellipse(x, y, l, Math.max(0.35, l * 0.22), a, 0, Math.PI * 2);
+      fg.fill();
+    }
+    fg.globalAlpha = 1;
+    cut(fl, col, 'destination-in');
+    const inner = can('torn-inner', W, H); // keep flecks off the middle of a wide band
+    const ig = inner.getContext('2d')!;
+    ig.filter = `blur(${Math.max(1, band * 0.35)}px)`;
+    ig.drawImage(col, 0, 0);
+    ig.filter = 'none';
+    cut(fl, inner, 'destination-out');
+    o.drawImage(fl, 0, 0);
     // a soft dark line just inside the torn edge gives the paper some thickness
     const lip = can('torn-lip', W, H);
     const lg = lip.getContext('2d')!;

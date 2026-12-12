@@ -56,16 +56,16 @@ export function pushRecent(list: string[], color: string, max = RECENT_MAX): str
 
 // ---------- persistence ----------
 
-interface Saved { recent: string[]; custom: (string | null)[]; current: string }
+interface Saved { recent: string[]; custom: (string | null)[]; current: string; second: string }
 
 function load(): Saved {
-  const fallback: Saved = { recent: [], custom: Array(CUSTOM_SLOTS).fill(null), current: '#1c1c1c' };
+  const fallback: Saved = { recent: [], custom: Array(CUSTOM_SLOTS).fill(null), current: '#1c1c1c', second: '#ffffff' };
   try {
     const s = JSON.parse(safeStorage()?.getItem(COLORS_KEY) ?? 'null') as Partial<Saved> | null;
     if (!s) return fallback;
     const ok = (c: unknown): c is string => typeof c === 'string' && isHex(c);
     const custom = Array.from({ length: CUSTOM_SLOTS }, (_, i) => (ok(s.custom?.[i]) ? norm(s.custom![i]!) : null));
-    return { recent: (s.recent ?? []).filter(ok).map(norm).slice(0, RECENT_MAX), custom, current: ok(s.current) ? norm(s.current) : fallback.current };
+    return { recent: (s.recent ?? []).filter(ok).map(norm).slice(0, RECENT_MAX), custom, current: ok(s.current) ? norm(s.current) : fallback.current, second: ok(s.second) ? norm(s.second) : fallback.second };
   } catch {
     return fallback;
   }
@@ -75,7 +75,17 @@ function load(): Saved {
 
 export interface PalettePanel {
   root: HTMLElement;
+  /** The drawing color. */
   color(): string;
+  /** The second color (torn two-tone middles). */
+  color2(): string;
+  /** Which of the two the wheel and swatches change. */
+  editing(): 'main' | 'second';
+  setEditing(e: 'main' | 'second'): void;
+  swap(): void;
+  /** The color being edited. */
+  editColor(): string;
+  /** Sets the color being edited. */
   setColor(c: string): void;
   /** Record that ink of this color was put down (feeds the recent row). */
   noteUsed(c: string): void;
@@ -85,9 +95,12 @@ export interface PalettePanel {
 export function buildPalette(popover: Popover, onColor: (c: string) => void, pickerSide: () => 'left' | 'right' = () => 'left'): PalettePanel {
   const saved = load();
   let current = saved.current;
+  let second = saved.second;
+  let editing: 'main' | 'second' = 'main';
+  const edited = () => (editing === 'main' ? current : second);
   let recent = saved.recent;
   const custom = saved.custom;
-  const persist = () => { try { safeStorage()?.setItem(COLORS_KEY, JSON.stringify({ recent, custom, current })); } catch { /* ignore */ } };
+  const persist = () => { try { safeStorage()?.setItem(COLORS_KEY, JSON.stringify({ recent, custom, current, second })); } catch { /* ignore */ } };
 
   const root = el('aside', 'bp-palette');
   const top = el('button', 'bp-current');
@@ -107,7 +120,7 @@ export function buildPalette(popover: Popover, onColor: (c: string) => void, pic
     return b;
   };
 
-  const sets = colorSetView((c) => setColor(c), () => current);
+  const sets = colorSetView((c) => setColor(c), edited);
   scroll.appendChild(sets.root);
 
   scroll.appendChild(el('div', 'bp-palette-label', 'Recent'));
@@ -153,12 +166,12 @@ export function buildPalette(popover: Popover, onColor: (c: string) => void, pic
   };
 
   function markCurrent(): void {
-    topInner.style.background = current;
-    for (const b of root.querySelectorAll<HTMLElement>('.bp-swatch')) b.classList.toggle('on', b.dataset.color === current);
+    topInner.style.background = edited();
+    for (const b of root.querySelectorAll<HTMLElement>('.bp-swatch')) b.classList.toggle('on', b.dataset.color === edited());
   }
 
   function setColor(c: string, fromPicker = false): void {
-    current = norm(c);
+    if (editing === 'main') current = norm(c); else second = norm(c);
     markCurrent();
     persist();
     onColor(current);
@@ -169,7 +182,7 @@ export function buildPalette(popover: Popover, onColor: (c: string) => void, pic
     if (popover.isFor(top)) { popover.close(); return; }
     const box = el('div', 'bp-panel bp-wheel-panel');
     box.appendChild(el('div', 'bp-panel-title', 'Any color'));
-    box.appendChild(colorWheel(current, (c) => setColor(c, true)).root);
+    box.appendChild(colorWheel(edited(), (c) => setColor(c, true)).root);
     popover.open(top, box, pickerSide());
   });
 
@@ -178,6 +191,11 @@ export function buildPalette(popover: Popover, onColor: (c: string) => void, pic
   return {
     root,
     color: () => current,
+    color2: () => second,
+    editing: () => editing,
+    setEditing(e) { editing = e; markCurrent(); onColor(current); },
+    swap() { [current, second] = [second, current]; markCurrent(); persist(); onColor(current); },
+    editColor: edited,
     recent: () => recent,
     setColor: (c) => setColor(c),
     noteUsed(c) {
@@ -188,6 +206,45 @@ export function buildPalette(popover: Popover, onColor: (c: string) => void, pic
       renderRecent();
     },
   };
+}
+
+// ---------- the two colors ----------
+
+export interface ColorPairHost {
+  color(): string;
+  color2(): string;
+  editing(): 'main' | 'second';
+  setEditing(e: 'main' | 'second'): void;
+  swapColors(): void;
+}
+
+/** The drawing color in front, the second color behind it, and a swap arrow. Tapping one makes it the one edited. */
+export function colorPair(host: ColorPairHost): { root: HTMLElement; refresh(): void } {
+  const root = el('div', 'bp-pair');
+  const mk = (which: 'main' | 'second', label: string) => {
+    const b = el('button', `bp-pair-sw bp-pair-${which}`);
+    b.type = 'button';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.addEventListener('click', () => host.setEditing(which));
+    return b;
+  };
+  const second = mk('second', 'Second color (torn two-tone middles): tap to change it');
+  const main = mk('main', 'Drawing color: tap to change it');
+  const swap = el('button', 'bp-pair-swap', '⇄');
+  swap.type = 'button';
+  swap.title = 'Swap the two colors';
+  swap.setAttribute('aria-label', 'Swap the two colors');
+  swap.addEventListener('click', () => host.swapColors());
+  root.append(second, main, swap);
+  const refresh = () => {
+    main.style.background = host.color();
+    second.style.background = host.color2();
+    main.classList.toggle('on', host.editing() === 'main');
+    second.classList.toggle('on', host.editing() === 'second');
+  };
+  refresh();
+  return { root, refresh };
 }
 
 // ---------- color sets ----------
