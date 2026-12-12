@@ -1,4 +1,6 @@
-import { expandStickers, stickerFrame } from '../model/sticker';
+import { expandStickers, placeSticker, stickerFrame, type Sticker } from '../model/sticker';
+import { stickerFor } from '../storage/db';
+import { loadStickerAssets, openStickerLibrary, saveDrawingAsSticker } from './stickers';
 import { GestureTracker } from '../input/gestures';
 import { PenTracker, guardTouches } from '../input/pointer';
 import { FingerHold, FINGER_HOLD_MS, FINGER_HOLD_SLOP_PX } from '../input/finger-hold';
@@ -53,6 +55,8 @@ export interface EditorAssets extends AssetCache {
   put(id: string, bmp: ImageBitmap): void;
   /** Optional: keep the encoded mask PNG so it can be persisted (Task 11). */
   putBlob?(id: string, blob: Blob): void;
+  /** Optional: the stored file of an asset (to copy it into a sticker). */
+  blob?(id: string): Blob | undefined;
   /** Optional: let go of an asset nothing shows any more (not even an undo step). */
   release?(id: string): void;
 }
@@ -160,13 +164,14 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   const redoBtn = iconButton('redo', 'Redo');
   const layersBtn = iconButton('layers', 'Layers');
   const imageBtn = iconButton('image', 'Import image');
+  const stickerBtn = iconButton('sticker', 'Stickers');
   const exportBtn = iconButton('export', 'Export');
   const paperBtn = iconButton('paper', 'Paper');
   const focusBtn = iconButton('focus', 'Hide everything but the canvas');
   const layoutBtn = iconButton('studio', 'Layout, size of buttons, top bar');
   left.append(backBtn, timingBtn, paperBtn, layoutBtn);
   center.append(selectBtn, undoBtn, redoBtn);
-  right.append(focusBtn, layersBtn, imageBtn, exportBtn);
+  right.append(focusBtn, layersBtn, imageBtn, stickerBtn, exportBtn);
   top.append(left, center, right);
   const unfocusBtn = iconButton('unfocus', 'Show the tools again', 'bp-btn bp-unfocus');
   const showTopBtn = el('button', 'bp-btn bp-showtop', '⌄');
@@ -240,6 +245,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     current: () => cur,
     fps: () => animOf(full).fps,
     playing: () => playing,
+    canPlay: () => canPlay(),
     tag: (f) => frameTag(full, f),
     thumb: (f) => thumbPool.get(frameKeys[f]) ?? null,
     aspect: () => full.width / full.height,
@@ -1245,6 +1251,46 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     queueMicrotask(() => void start(v).then((ok) => { if (!ok && !closed && !full.layers.some(layerHasContent)) deps.onStartFileDropped?.(); }));
   }
   if (import.meta.env.DEV) (window as unknown as { __bpImport?: (f: Blob) => Promise<void> }).__bpImport = importFile; // browser tests
+  stickerBtn.addEventListener('click', () => {
+    popover.close();
+    endSelection(true);
+    stopPlay();
+    void stickerFor(full.id).catch(() => null).then((prev) => {
+      if (closed) return;
+      openStickerLibrary({
+        say,
+        saveCurrent: {
+          again: !!prev,
+          run: async () => {
+            const r = await saveDrawingAsSticker(full, (id) => deps.assets.blob?.(id), deps.assets);
+            say(!r ? 'Draw something first' : r.again ? 'Sticker updated' : 'Saved as a sticker');
+          },
+        },
+        onPick: (s) => void placeFromLibrary(s),
+      });
+    });
+  });
+  /** Puts a library sticker in the drawing: its pictures are copied in, then it sits centered, ready to move. */
+  async function placeFromLibrary(s: Sticker): Promise<void> {
+    if (p.layers.length >= MAX_LAYERS) { say(`Layer limit reached (${MAX_LAYERS})`); return; }
+    try {
+      const { blobs, bitmaps } = await loadStickerAssets(s.id);
+      for (const [id, bmp] of bitmaps) {
+        if (closed || deps.assets.get(id)) { bmp.close(); continue; }
+        deps.assets.put(id, bmp);
+        const b = blobs.get(id);
+        if (b) deps.assets.putBlob?.(id, b);
+      }
+      if (closed) return;
+      commitProject(placeSticker(p, s, newId()));
+      setTool('select');
+      syncSelect();
+      pushGL();
+    } catch (e) {
+      console.error('sticker place failed', e);
+      say('That sticker did not open');
+    }
+  }
   imageBtn.addEventListener('click', () => {
     popover.close();
     endSelection(true);
@@ -1273,7 +1319,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       // , and . step through frames; space plays.
       if (e.key === ',' || e.key === 'ArrowLeft') goFrame(cur - 1);
       else if (e.key === '.' || e.key === 'ArrowRight') goFrame(cur + 1);
-      else if (e.key === ' ' && frameCount(full) > 1) { e.preventDefault(); if (playing) stopPlay(); else startPlay(); }
+      else if (e.key === ' ' && canPlay()) { e.preventDefault(); if (playing) stopPlay(); else startPlay(); }
       return;
     }
     const k = e.key.toLowerCase();

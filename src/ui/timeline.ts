@@ -29,6 +29,8 @@ export interface TimelineHost {
   current(): number;
   fps(): number;
   playing(): boolean;
+  /** Something to play: frames, or an animated sticker. */
+  canPlay(): boolean;
   tag(f: number): FrameTag | null;
   /** The frame's small picture, if one is ready. */
   thumb(f: number): OffscreenCanvas | null;
@@ -171,7 +173,7 @@ export function buildTimeline(host: TimelineHost): Timeline {
     if (key !== builtKey) { builtKey = key; build(); layout(); }
     play.textContent = host.playing() ? '❚❚' : '▶';
     play.title = host.playing() ? 'Pause' : 'Play';
-    play.disabled = n < 2;
+    play.disabled = !host.canPlay();
     readout.textContent = `${cur + 1} / ${n} · ${host.fps()} fps`;
     cells.forEach((c, i) => {
       c.classList.toggle('on', i === cur);

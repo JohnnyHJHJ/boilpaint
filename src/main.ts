@@ -1,3 +1,4 @@
+import { updatePlaced, type Sticker } from './model/sticker';
 import { layerHasContent } from './model/anim';
 import '@fontsource/fredoka/latin-400.css';
 import '@fontsource/fredoka/latin-500.css';
@@ -5,7 +6,7 @@ import '@fontsource/fredoka/latin-600.css';
 import '@fontsource/pixelify-sans/latin-500.css';
 import './ui/style.css';
 import type { Project } from './model/types';
-import { Autosaver, deleteAssetsExcept, deleteProject, getAssets, loadProject, openDb, putAsset, requestPersistence, saveProject } from './storage/db';
+import { Autosaver, deleteAssetsExcept, deleteProject, getAssets, getSticker, getStickerAssets, loadProject, openDb, putAsset, requestPersistence, saveProject } from './storage/db';
 import { saveBoilFile } from './storage/file';
 import { idleThumbDue, makeThumb } from './storage/thumb';
 import { decodeBitmap } from './render/assets';
@@ -72,9 +73,36 @@ async function decodeAll(blobs: Map<string, Blob>, p: Project): Promise<Map<stri
   return bitmaps;
 }
 
+/** Stickers saved again since this drawing placed them: copy in the new version (same spot) and its pictures. */
+async function refreshPlacedStickers(p: Project, blobs: Map<string, Blob>): Promise<Project> {
+  const ids = new Set(p.layers.flatMap((l) => (l.kind === 'sticker' ? [l.stickerId] : [])));
+  if (!ids.size || !storageOk) return p;
+  try {
+    const library = new Map<string, Sticker>();
+    for (const sid of ids) { const s = await getSticker(sid); if (s) library.set(sid, s); }
+    const next = updatePlaced(p, library);
+    if (next === p) return p;
+    for (const l of next.layers) {
+      if (l.kind !== 'sticker' || !p.layers.some((o) => o.id === l.id && o.kind === 'sticker' && o.rev !== l.rev)) continue;
+      for (const [aid, blob] of await getStickerAssets(l.stickerId)) {
+        if (blobs.has(aid)) continue;
+        blobs.set(aid, blob);
+        await putAsset(p.id, aid, blob);
+      }
+    }
+    const saved = { ...next, updatedAt: Date.now() };
+    await saveProject(saved);
+    return saved;
+  } catch (e) {
+    console.error('sticker update failed', e);
+    return p; // the drawing still opens, with the copies it had
+  }
+}
+
 async function openProject(id: string): Promise<void> {
-  const [p, blobs] = await Promise.all([loadProject(id), getAssets(id)]);
-  if (!p) { showProjects(); return; }
+  const [loaded, blobs] = await Promise.all([loadProject(id), getAssets(id)]);
+  if (!loaded) { showProjects(); return; }
+  const p = await refreshPlacedStickers(loaded, blobs);
   // Leftovers from a session that never closed cleanly (the app was swiped away) go now, before anything decodes.
   const keep = referencedAssets(p);
   if ([...blobs.keys()].some((k) => !keep.has(k))) {
@@ -134,6 +162,7 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
     get: (id) => bitmaps.get(id) ?? frames.get(id),
     ensure: (ids) => frames.ensure(ids.filter((id) => !bitmaps.has(id))),
     put: (id, bmp) => { bitmaps.set(id, bmp); },
+    blob: (id) => blobs.get(id),
     release: (id) => { bitmaps.get(id)?.close(); bitmaps.delete(id); blobs.delete(id); }, // saved copies are swept on close
     putBlob: (id, blob) => {
       blobs.set(id, blob);
