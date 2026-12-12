@@ -65,3 +65,19 @@ describe('mergeLayout', () => {
     expect(op.boil).toEqual({ type: 'boil', strength: 30 });
   });
 });
+
+describe('closed (lasso) torn pieces', () => {
+  const loop = (id: string, extra: Partial<StrokeItem> = {}): StrokeItem => s(id, 0, { points: [0, 0, 200, 0, 200, 200, 0, 200], closed: true, size: 10, ...extra });
+  test('a stroke inside a lasso piece overlaps it, even far from its edge', () => {
+    const inner = s('in', 90, { points: [90, 100, 110, 100] });
+    expect(strokesOverlap(loop('L'), inner)).toBe(true);
+    expect(strokesOverlap(inner, loop('L'))).toBe(true);
+  });
+  test('the closing edge counts', () => {
+    // near the left side (0,200)-(0,0), which only exists once the loop closes
+    expect(strokesOverlap(loop('L'), s('n', 0, { points: [-8, 100, -30, 100] }))).toBe(true);
+  });
+  test('outside stays apart', () => {
+    expect(strokesOverlap(loop('L'), s('o', 0, { points: [300, 100, 340, 100] }))).toBe(false);
+  });
+});

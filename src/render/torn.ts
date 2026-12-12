@@ -94,7 +94,7 @@ function canvasPts(it: StrokeItem): number[] {
 function sweep(g: Ctx, members: StrokeItem[], cuts: EraseItem[][], ox: number, oy: number, shrink: number, assets: AssetCache): void {
   members.forEach((m, i) => {
     const w = m.size * scaleOf(m.transform) - shrink * 2;
-    if (w > 0.5) {
+    if (w > 0.5 || m.closed) {
       const pts = canvasPts(m);
       g.setTransform(1, 0, 0, 1, -ox, -oy);
       g.globalCompositeOperation = 'source-over';
@@ -104,7 +104,19 @@ function sweep(g: Ctx, members: StrokeItem[], cuts: EraseItem[][], ox: number, o
       g.lineJoin = 'round';
       g.beginPath();
       if (pts.length === 2) { g.arc(pts[0], pts[1], w / 2, 0, Math.PI * 2); g.fill(); }
-      else {
+      else if (m.closed) {
+        // a lasso piece: the loop's inside, pulled in by `shrink` (its edge is rubbed off by a line that wide)
+        g.moveTo(pts[0], pts[1]);
+        for (let k = 2; k + 1 < pts.length; k += 2) g.lineTo(pts[k], pts[k + 1]);
+        g.closePath();
+        g.fill('nonzero');
+        if (shrink > 0) {
+          g.globalCompositeOperation = 'destination-out';
+          g.lineWidth = shrink * 2;
+          g.stroke();
+          g.globalCompositeOperation = 'source-over';
+        }
+      } else {
         g.moveTo(pts[0], pts[1]);
         for (let k = 2; k + 1 < pts.length; k += 2) g.lineTo(pts[k], pts[k + 1]);
         g.stroke();

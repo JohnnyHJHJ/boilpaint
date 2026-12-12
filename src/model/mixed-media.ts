@@ -1,11 +1,15 @@
 import { mulberry32 } from './rng';
-import type { BrushId, FillEffect, FillItem } from './types';
+import { DEFAULT_INSIDE } from './merge';
+import { IDENTITY, type BoilSetting, type BrushId, type FillEffect, type FillItem, type Inside, type StrokeItem } from './types';
 
 /** The lasso's looks, in menu order: a flat fill, then the mixed-media effects. */
-export type LassoLook = 'fill' | FillEffect;
+export type LassoLook = 'fill' | FillEffect | 'tornline' | 'torntwo';
 export const FILL_EFFECTS: LassoLook[] = ['fill', 'raise', 'press', 'torn', 'cut', 'crumple', 'stamp', 'scribble'];
+/** The lasso menu: the fills and effects, then the torn paper brushes as pieces. */
+export const LASSO_LOOKS: LassoLook[] = [...FILL_EFFECTS, 'tornline', 'torntwo'];
 export const LASSO_LABELS: Record<LassoLook, string> = {
-  fill: 'Fill', raise: 'Raise', press: 'Press in', torn: 'Torn paper', cut: 'Cut paper', crumple: 'Crumple', stamp: 'Rubber stamp', scribble: 'Scribble',
+  fill: 'Fill', raise: 'Raise', press: 'Press in', torn: 'Torn piece', cut: 'Cut paper', crumple: 'Crumple', stamp: 'Rubber stamp', scribble: 'Scribble',
+  tornline: 'Torn outline', torntwo: 'Torn two-tone',
 };
 export const LASSO_NOTES: Record<LassoLook, string> = {
   fill: 'Draw a loop: the inside fills, solid',
@@ -16,7 +20,27 @@ export const LASSO_NOTES: Record<LassoLook, string> = {
   crumple: 'Draw a loop: whatever is inside gets creased, like paper scrunched up and smoothed flat',
   stamp: 'Draw a loop: it prints in your color like a rubber stamp, patchy and uneven',
   scribble: 'Draw a loop: the inside fills with loose pencil hatching in your color',
+  tornline: 'Draw a loop: a torn paper ring follows it, see-through in the middle',
+  torntwo: 'Draw a loop: a torn piece with its middle in the second color',
 };
+
+/** The lasso's torn paper looks: closed pieces drawn with the torn brushes (Torn outline / Torn two-tone). */
+export const LASSO_PAPER: Record<'tornline' | 'torntwo', 'torn' | 'torn2'> = { tornline: 'torn', torntwo: 'torn2' };
+export const isLassoPaper = (k: LassoLook): k is 'tornline' | 'torntwo' => k === 'tornline' || k === 'torntwo';
+
+/** A lasso loop as a closed torn-paper stroke, with the torn brush's settings. Pure. */
+export function lassoPaperItem(o: {
+  id: string; look: 'tornline' | 'torntwo'; loop: number[]; color: string; color2: string; seed: number;
+  settings: { size: number; opacity: number; boil: BoilSetting; merge: boolean; inside?: Inside };
+}): StrokeItem {
+  const brush = LASSO_PAPER[o.look], s = o.settings;
+  return {
+    id: o.id, kind: 'stroke', brush, color: o.color, size: s.size, opacity: s.opacity, points: o.loop.slice(), boil: { ...s.boil },
+    seed: o.seed, transform: IDENTITY, closed: true,
+    ...(s.merge ? { merge: true as const } : {}),
+    ...(brush === 'torn2' ? { color2: o.color2, inside: { ...(s.inside ?? DEFAULT_INSIDE) } } : {}),
+  };
+}
 
 /** How far a raised or pressed area lifts, in canvas px, for a w x h drawing. */
 export function effectDepth(w: number, h: number): number {

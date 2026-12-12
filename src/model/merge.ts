@@ -54,12 +54,28 @@ function segDist2(px: number, py: number, ax: number, ay: number, bx: number, by
   return x * x + y * y;
 }
 
+/** A stroke's canvas points; a closed (lasso) piece repeats its start so the closing edge counts. */
+function loopPoints(it: StrokeItem): number[] {
+  const p = canvasPoints(it);
+  return it.closed && p.length >= 6 ? [...p, p[0], p[1]] : p;
+}
+/** Even-odd point in polygon (flat x,y list). Pure. */
+export function inPolygon(x: number, y: number, poly: number[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) {
+    const xi = poly[i], yi = poly[i + 1], xj = poly[j], yj = poly[j + 1];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
 /** Whether the areas two strokes sweep touch (each is its path widened by half its size). Pure. */
 export function strokesOverlap(a: StrokeItem, b: StrokeItem): boolean {
-  const pa = canvasPoints(a), pb = canvasPoints(b), ra = radius(a), rb = radius(b);
+  const pa = loopPoints(a), pb = loopPoints(b), ra = radius(a), rb = radius(b);
   if (!pa.length || !pb.length) return false;
   const A = box(pa, ra), B = box(pb, rb);
   if (A[2] < B[0] || B[2] < A[0] || A[3] < B[1] || B[3] < A[1]) return false;
+  if ((a.closed && pb.length && inPolygon(pb[0], pb[1], pa)) || (b.closed && pa.length && inPolygon(pa[0], pa[1], pb))) return true;
   const r2 = (ra + rb) * (ra + rb);
   const nb = pb.length / 2;
   for (let i = 0; i < pa.length; i += 2) {

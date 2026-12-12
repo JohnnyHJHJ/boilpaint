@@ -1,4 +1,4 @@
-import { FILL_EFFECTS, LASSO_LABELS } from '../model/mixed-media';
+import { LASSO_LABELS, LASSO_LOOKS } from '../model/mixed-media';
 import type { BoilType, BrushId } from '../model/types';
 import { colorPair, colorSetView } from './palette-panel';
 import { ICONS } from './icons';
@@ -7,7 +7,7 @@ import { cssVar } from './theme';
 import {
   BOIL_LABELS, BOIL_TYPES, BRUSHES, BRUSH_LABELS, DRAWING_BRUSHES, MAX_STRENGTH, MIXED_BRUSHES, NO_PRESSURE_BRUSHES, SHAPE_LABELS,
   RepaintGate, brushTile, clampSize, el, groupOf, iconButton, isBrush,
-  sizeToSlider, sliderToSize, toolLabel, type SettingsKey, type ShapeKind, type ToolId,
+  settingsKeyFor, sizeToSlider, sliderToSize, toolLabel, type SettingsKey, type ShapeKind, type ToolId,
 } from './tools';
 
 /**
@@ -75,7 +75,7 @@ export function buildCompact(host: CompactHost): Compact {
     return [k, c] as const;
   });
   const lassoRow = el('div', 'bp-c-kinds');
-  const lassoBtns = FILL_EFFECTS.map((k) => {
+  const lassoBtns = LASSO_LOOKS.map((k) => {
     const c = el('button', 'bp-chip', LASSO_LABELS[k]);
     c.type = 'button';
     c.addEventListener('click', () => host.setLassoLook(k));
@@ -147,12 +147,7 @@ export function buildCompact(host: CompactHost): Compact {
   root.append(grid, settingsBox, colors, actions);
 
   // ---- behaviour ----
-  const key = (): SettingsKey | null => {
-    const t = host.tool();
-    if (t === 'eraser') return 'eraser';
-    if (isBrush(t) || t === 'shape' || t === 'fill' || t === 'lasso') return host.lastBrush();
-    return null;
-  };
+  const key = (): SettingsKey | null => settingsKeyFor(host.tool(), host.lastBrush(), host.lassoLook());
   const pct = (v: number) => (v ? v + '%' : 'Off');
   const edit = (fn: (k: SettingsKey) => void) => { const k = key(); if (!k) return; fn(k); host.settingsChanged(); show(); };
   size.input.addEventListener('input', () => edit((k) => { host.settings[k].size = sliderToSize(+size.input.value); }));
@@ -176,7 +171,7 @@ export function buildCompact(host: CompactHost): Compact {
     for (const [id, b] of toolBtns) b.classList.toggle('active', id === 'mixed' ? mixedOn : id === t);
     mixedRow.hidden = !mixedOn;
     for (const [b, c] of mixedBtns) c.classList.toggle('active', b === t);
-    const borrows = t === 'shape' || t === 'fill' || t === 'lasso';
+    const borrows = t === 'shape'; // shapes are drawn with a brush; fills and lassos have their own boil
     shapeRow.hidden = t !== 'shape';
     for (const [s, c] of shapeBtns) c.classList.toggle('on', s === host.shapeKind());
     lassoRow.hidden = t !== 'lasso';
@@ -186,11 +181,11 @@ export function buildCompact(host: CompactHost): Compact {
     paintRows();
     const st = k ? host.settings[k] : null;
     const isEraser = k === 'eraser';
-    title.textContent = !k ? toolLabel(t) : isEraser ? 'Eraser' : borrows ? `${toolLabel(t)} · ${BRUSH_LABELS[k as BrushId]}` : BRUSH_LABELS[k as BrushId];
-    size.row.hidden = !st || t === 'fill' || t === 'lasso';
-    opacity.row.hidden = !st || isEraser;
+    title.textContent = !k ? toolLabel(t) : isEraser ? 'Eraser' : k === 'fill' ? toolLabel(t) : t === 'shape' || t === 'lasso' ? `${toolLabel(t)} · ${BRUSH_LABELS[k as BrushId]}` : BRUSH_LABELS[k as BrushId];
+    size.row.hidden = !st || k === 'fill';
+    opacity.row.hidden = !st || isEraser || k === 'fill';
     boilRow.hidden = strength.row.hidden = !st || isEraser;
-    pressHead.hidden = pSize.row.hidden = !st || isEraser || NO_PRESSURE_BRUSHES.includes(k as BrushId) || t === 'fill' || t === 'lasso';
+    pressHead.hidden = pSize.row.hidden = !st || isEraser || NO_PRESSURE_BRUSHES.includes(k as BrushId) || k === 'fill' || t === 'lasso';
     pOpacity.row.hidden = pSize.row.hidden || k === 'pixel';
     note.hidden = !!st;
     note.textContent = t === 'eyedropper' ? 'Tap the canvas to take a color.' : t === 'select' ? 'Loop around ink to select it.' : '';

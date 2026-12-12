@@ -16,7 +16,7 @@ import {
   isVideo, layerHasContent, setAnim, setAnimated, storeFrame, undoFps,
 } from '../model/anim';
 import { addVideoLayer, videoAssetsAt, videoImportFits } from '../model/video';
-import { effectDepth, FILL_EFFECTS, LASSO_LABELS, LASSO_NOTES, roughenLoop, type LassoLook } from '../model/mixed-media';
+import { effectDepth, isLassoPaper, LASSO_LOOKS, LASSO_NOTES, LASSO_PAPER, lassoPaperItem, roughenLoop, type LassoLook } from '../model/mixed-media';
 import { openVideoImport } from './import-video';
 import { isVideoFile } from '../model/video-sampling';
 import { setScan } from '../model/scan';
@@ -48,8 +48,8 @@ import { SCHEMES, SCHEME_IDS, SCHEME_LABELS, applyScheme, loadScheme, saveScheme
 import { alphaFactor, loadCurve, saveCurve, sizeFactor, type PressureCurve } from '../model/pressure';
 import { PAPER_LABELS, PAPER_TYPES, paperTile } from '../render/paper';
 import {
-  BOIL_LABELS, BRUSHES, BRUSH_GROUP_LABELS, BRUSH_LABELS, MAX_SIZE, brushesIn, groupOf, type BrushGroup, SHAPE_LABELS, brushPanel, brushTile, buildRail, chips, el, iconButton, isBrush, loadSettings,
-  safeStorage, saveSettings, sizeToSlider, sliderToSize, type BrushSettings, type RailSlot, type SettingsKey, type ShapeKind, type ToolId,
+  BOIL_LABELS, BRUSHES, BRUSH_GROUP_LABELS, MAX_SIZE, brushesIn, groupOf, type BrushGroup, SHAPE_LABELS, brushPanel, brushTile, buildRail, chips, el, iconButton, isBrush, loadSettings,
+  lassoTile, safeStorage, saveSettings, settingsKeyFor, sizeToSlider, sliderToSize, type BrushSettings, type RailSlot, type SettingsKey, type ShapeKind, type ToolId,
   DEFAULT_INSIDE,
 } from './tools';
 
@@ -957,19 +957,40 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (t === 'shape') return shapePanel();
     if (t === 'fill') {
       const box = el('div', 'bp-panel');
-      box.append(el('div', 'bp-panel-title', 'Fill'), el('p', 'bp-note', `Fills the area you tap, solid, with the ${BRUSH_LABELS[lastBrush]}'s boil.`));
+      box.append(el('div', 'bp-panel-title', 'Fill'), el('p', 'bp-note', 'Fills the area you tap, solid.'));
+      const panel = brushPanel('fill', settings.fill, palette.color(), persistSettings);
+      panel.classList.add('bp-nested');
+      panel.querySelector('.bp-panel-title')?.remove();
+      box.appendChild(panel);
       return box;
     }
-    if (t === 'lasso') {
-      const box = el('div', 'bp-panel');
-      const note = el('p', 'bp-note');
-      const say = () => { note.textContent = `${LASSO_NOTES[lassoLook]}. It boils like the ${BRUSH_LABELS[lastBrush]}.`; };
-      box.append(el('div', 'bp-panel-title', 'Lasso'),
-        chips<LassoLook>(FILL_EFFECTS, LASSO_LABELS, lassoLook, (k) => { lassoLook = k; setTool('lasso'); say(); }), note);
-      say();
-      return box;
-    }
+    if (t === 'lasso') return lassoPanel();
     return null;
+  }
+
+  /** The lasso's looks as sample tiles, then the settings the chosen look uses. */
+  function lassoPanel(): HTMLElement {
+    const box = el('div', 'bp-panel');
+    box.appendChild(el('div', 'bp-panel-title', 'Lasso'));
+    const grid = el('div', 'bp-brushrow');
+    grid.style.gridTemplateColumns = 'repeat(4, 1fr)';
+    const holder = el('div');
+    const render = () => {
+      grid.querySelectorAll<HTMLElement>('.bp-btile').forEach((x) => x.classList.toggle('on', x.dataset.look === lassoLook));
+      const key = settingsKeyFor('lasso', lastBrush, lassoLook)!;
+      const panel = brushPanel(key, settings[key], palette.color(), persistSettings, curveHost, palette.color2());
+      panel.classList.add('bp-nested');
+      holder.replaceChildren(el('p', 'bp-note', `${LASSO_NOTES[lassoLook]}.`), panel);
+    };
+    for (const k of LASSO_LOOKS) {
+      const tile = lassoTile(k, settings, palette.color(), palette.color2(), 72, 28);
+      tile.classList.add('bp-brushpick');
+      tile.addEventListener('click', () => { lassoLook = k; setTool('lasso'); render(); });
+      grid.appendChild(tile);
+    }
+    box.append(grid, holder);
+    render();
+    return box;
   }
 
   function shapePanel(): HTMLElement {
@@ -1616,7 +1637,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     filling = true;
     // Capture the look at tap time: the color or brush may change while the mask encodes.
     const color = palette.color();
-    const { boil } = settings[lastBrush];
+    const { boil } = settings.fill;
     const opacity = 1; // a see-through fill would show the seam it covers under the line
     try {
       const W = p.width, H = p.height;
@@ -1646,9 +1667,19 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (!layer || filling) return;
     const box = pointsBox(pts, p.width, p.height, 1);
     if (!box) return;
+    if (isLassoPaper(lassoLook)) {
+      // the torn paper brushes, as one closed piece along the loop
+      const brush = LASSO_PAPER[lassoLook];
+      const item = lassoPaperItem({ id: newId(), look: lassoLook, loop: pts.map(r2), color: palette.color(), color2: palette.color2(), seed: randomSeed(), settings: settings[brush] });
+      commitProject(appendItem(p, layer.id, item));
+      if (item.color2) palette.noteUsed(item.color2);
+      palette.noteUsed(item.color);
+      panelsColor();
+      return;
+    }
     filling = true;
     const color = palette.color();
-    const { boil } = settings[lastBrush];
+    const { boil } = settings.fill;
     const effect = lassoLook === 'fill' ? undefined : lassoLook;
     const depth = effectDepth(p.width, p.height);
     // A torn edge wanders in and out of the loop you drew.
@@ -1663,7 +1694,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       g.closePath();
       g.fillStyle = '#000';
       g.fill('nonzero');
-      await addFillMask(layer.id, mc, box, color, 1, boil, effect ? { effect, depth } : undefined);
+      await addFillMask(layer.id, mc, box, color, 1, boil, effect ? { effect: effect as FillEffect, depth } : undefined);
     } catch (err) {
       console.error('lasso fill failed', err);
       say('That fill did not work');
@@ -1834,8 +1865,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
 
   /** Which brush settings the size ring and the three-finger slide apply to. */
   function sizeKey(): SettingsKey {
-    if (tool === 'eraser') return 'eraser';
-    return isBrush(tool) ? tool : lastBrush;
+    const k = settingsKeyFor(tool, lastBrush, lassoLook);
+    return k && k !== 'fill' ? k : lastBrush;
   }
 
   /** Screen (client px) to canvas coordinates. */
@@ -2083,7 +2114,7 @@ function loadToolState(): { tool: ToolId; lastBrush: BrushId; shape: ShapeKind; 
       tool: tools.includes(s.tool) ? s.tool : fallback.tool,
       lastBrush: BRUSHES.includes(s.lastBrush) ? s.lastBrush : fallback.lastBrush,
       shape: ['line', 'rect', 'ellipse'].includes(s.shape) ? s.shape : fallback.shape,
-      lasso: FILL_EFFECTS.includes(s.lasso) ? s.lasso : fallback.lasso,
+      lasso: LASSO_LOOKS.includes(s.lasso) ? s.lasso : fallback.lasso,
     };
   } catch {
     return fallback;

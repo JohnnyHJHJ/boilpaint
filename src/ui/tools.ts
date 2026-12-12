@@ -1,8 +1,9 @@
+import { isLassoPaper, LASSO_LABELS, LASSO_PAPER, lassoPaperItem, roughenLoop, type LassoLook } from '../model/mixed-media';
 import type { BoilSetting, BoilType, BrushId, Inside, InsideBlend } from '../model/types';
 import { PAPER_LABELS, PAPER_TYPES, paperTile } from '../render/paper';
 import { DEFAULT_INSIDE, INSIDE_BLENDS, validInside } from '../model/merge';
 import { BOIL_LABELS, BOIL_TYPES, MAX_STRENGTH } from '../render/shaders';
-import type { StrokeItem } from '../model/types';
+import { IDENTITY, type FillItem, type StrokeItem } from '../model/types';
 import { drawItem, type AssetCache } from '../render/brushes';
 import { ICONS } from './icons';
 import { alphaFactor, sizeFactor, type PressureCurve } from '../model/pressure';
@@ -14,7 +15,8 @@ export type ShapeKind = 'line' | 'rect' | 'ellipse';
 /** pSize / pOpacity: how much pen pressure changes the size / opacity, 0 (off) to 100. */
 /** `merge`: new strokes join overlapping ones of the same look. `inside`: torn two-tone only. */
 export interface BrushSettings { size: number; opacity: number; boil: BoilSetting; pSize: number; pOpacity: number; merge: boolean; inside?: Inside }
-export type SettingsKey = BrushId | 'eraser';
+/** 'fill': the fill bucket's and lasso's own boil. */
+export type SettingsKey = BrushId | 'eraser' | 'fill';
 export type AllSettings = Record<SettingsKey, BrushSettings>;
 
 /** Everyday drawing brushes, then the paper, print, paint and found-object ones. */
@@ -27,6 +29,10 @@ export type BrushGroup = 'drawing' | 'mixed';
 export const BRUSH_GROUP_LABELS: Record<BrushGroup, string> = { drawing: 'Drawing', mixed: 'Mixed media' };
 export const groupOf = (b: BrushId): BrushGroup => (DRAWING_BRUSHES.includes(b) ? 'drawing' : 'mixed');
 export const brushesIn = (g: BrushGroup): BrushId[] => (g === 'drawing' ? DRAWING_BRUSHES : MIXED_BRUSHES);
+/** A saved brush of a group, or the group's first-choice brush when it's missing or from the other group. Pure. */
+export function rememberedBrush(v: unknown, g: BrushGroup): BrushId {
+  return brushesIn(g).includes(v as BrushId) ? (v as BrushId) : g === 'drawing' ? 'pen' : 'halftone';
+}
 /** Brushes that place one thing (pen pressure would do nothing). */
 export const NO_PRESSURE_BRUSHES: BrushId[] = ['tape', 'stitch', 'staple', 'coffee', 'fold', 'gouache', 'torn', 'torn2'];
 /** What the rail shows: one slot for all brushes (it wears the current brush), then the other tools. */
@@ -73,9 +79,21 @@ export const DEFAULT_SETTINGS: AllSettings = {
   torn: { size: 40, opacity: 1, boil: { type: 'boil', strength: 30 }, pSize: 0, pOpacity: 0, merge: false },
   torn2: { size: 40, opacity: 1, boil: { type: 'boil', strength: 30 }, pSize: 0, pOpacity: 0, merge: false, inside: { ...DEFAULT_INSIDE } },
   eraser: { size: 30, opacity: 1, boil: { type: 'none', strength: 0 }, pSize: 0, pOpacity: 0, merge: false },
+  // a big shape's edge needs a wider wobble than a line to show it boils
+  fill: { size: 1, opacity: 1, boil: { type: 'boil', strength: 150 }, pSize: 0, pOpacity: 0, merge: false },
 };
 
 export const isBrush = (t: ToolId): t is BrushId => (BRUSHES as string[]).includes(t);
+
+/** Whose settings a tool uses: its own brush, the brush shapes are drawn with, the fills' own, a torn lasso look's brush. Pure. */
+export function settingsKeyFor(t: ToolId, lastBrush: BrushId, look: LassoLook): SettingsKey | null {
+  if (t === 'eraser') return 'eraser';
+  if (isBrush(t)) return t;
+  if (t === 'shape') return lastBrush;
+  if (t === 'fill') return 'fill';
+  if (t === 'lasso') return isLassoPaper(look) ? LASSO_PAPER[look] : 'fill';
+  return null;
+}
 export const toolLabel = (t: ToolId) => LABELS[t];
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -260,8 +278,67 @@ export function brushTile(b: BrushId, s: BrushSettings, color: string,
   return t;
 }
 
+/** A wobbly blob loop filling most of a W×H box (CSS px times k). */
+function blob(W: number, H: number, k: number): number[] {
+  const pts: number[] = [];
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * Math.PI * 2, r = 1 + 0.12 * Math.sin(a * 3 + 1) + 0.06 * Math.cos(a * 5);
+    pts.push((W / 2 + Math.cos(a) * (W / 2 - 10) * r * 0.92) * k, (H / 2 + Math.sin(a) * (H / 2 - 6) * r * 0.8) * k);
+  }
+  return pts;
+}
+
+/** A small still sample of a lasso look: a blob drawn with the real fill, effect or torn paper code (W×H CSS px). */
+export function lassoPreview(look: LassoLook, all: AllSettings, color: string, color2: string, ink: string, W = 120, H = 34): HTMLCanvasElement {
+  const dpr = window.devicePixelRatio || 1;
+  const c = el('canvas', 'bp-preview');
+  c.width = Math.round(W * dpr); c.height = Math.round(H * dpr);
+  const g = c.getContext('2d')! as unknown as OffscreenCanvasRenderingContext2D;
+  const loop = blob(W, H, dpr);
+  if (look === 'raise' || look === 'press' || look === 'crumple') {
+    // something on the page for the effect to act on
+    const zig: number[] = [];
+    for (let i = 0; i <= 12; i++) zig.push((14 + (i / 12) * (W - 28)) * dpr, (H / 2 + (i % 2 ? -1 : 1) * (H / 2 - 9)) * dpr);
+    drawItem(g, { id: 'z', kind: 'stroke', brush: 'pen', color: ink, size: 2.5 * dpr, opacity: 1, points: zig, boil: { type: 'none', strength: 0 }, seed: 1, transform: IDENTITY }, NO_ASSETS);
+  }
+  if (isLassoPaper(look)) {
+    const st = all[LASSO_PAPER[look]];
+    const it = lassoPaperItem({ id: 'lp-' + look, look, loop, color, color2, seed: 7, settings: { ...st, size: Math.min(st.size, 26) * dpr } });
+    drawItem(g, it, NO_ASSETS);
+    return c;
+  }
+  const mask = new OffscreenCanvas(c.width, c.height);
+  const mg = mask.getContext('2d')!;
+  const pts = look === 'torn' ? roughenLoop(loop, 2 * dpr, 7) : loop;
+  mg.beginPath();
+  mg.moveTo(pts[0], pts[1]);
+  for (let i = 2; i + 1 < pts.length; i += 2) mg.lineTo(pts[i], pts[i + 1]);
+  mg.closePath();
+  mg.fill();
+  const item: FillItem = {
+    id: 'lf-' + look, kind: 'fill', color, opacity: 1, mask: 'm', x: 0, y: 0, w: c.width, h: c.height, boil: all.fill.boil,
+    transform: IDENTITY, ...(look === 'fill' ? {} : { effect: look, depth: 3 * dpr }),
+  };
+  drawItem(g, item, { get: () => mask as unknown as ImageBitmap });
+  return c;
+}
+
+/** A lasso look picker tile: its sample first, the name small underneath. */
+export function lassoTile(look: LassoLook, all: AllSettings, color: string, color2: string, W = 120, H = 34): HTMLButtonElement {
+  const t = el('button', 'bp-btile');
+  t.type = 'button';
+  t.dataset.look = look;
+  t.title = LASSO_LABELS[look];
+  t.setAttribute('aria-label', LASSO_LABELS[look]);
+  const ink = cssVar('--bp-ink', '#3c2e5c');
+  t.appendChild(lassoPreview(look, all, sampleColor(color, cssVar('--bp-panel', '#ffffff'), ink), color2, ink, W, H));
+  t.appendChild(el('span', 'bp-btile-name', LASSO_LABELS[look]));
+  return t;
+}
+
 /** Settings popover body for a brush (size, opacity, boil type, strength) or the eraser (size only). */
-export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: string, onChange: () => void, pressure?: CurveHost, color2 = '#ffffff'): HTMLElement {
+export function brushPanel(brush: SettingsKey, s: BrushSettings, color: string, onChange: () => void, pressure?: CurveHost, color2 = '#ffffff'): HTMLElement {
+  if (brush === 'fill') return fillPanel(s, onChange);
   const root = el('div', 'bp-panel');
   const head = el('div', 'bp-panel-title', LABELS[brush]);
   root.appendChild(head);
@@ -295,8 +372,23 @@ export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: s
   root.appendChild(mergeSwitch(s, changed));
   if (brush === 'torn2') root.appendChild(insideSection(s, color2, changed));
 
-  root.appendChild(el('div', 'bp-row-label bp-sub', 'Boil'));
-  root.appendChild(chips(BOIL_TYPES, BOIL_LABELS, s.boil.type, (t) => {
+  root.appendChild(boilRows(s, changed));
+  if (pressure && !NO_PRESSURE_BRUSHES.includes(brush)) root.appendChild(pressureSection(brush, s, pressure, changed));
+  return root;
+}
+
+/** The fills' and lassos' own boil: how they wobble, and how far. */
+function fillPanel(s: BrushSettings, onChange: () => void): HTMLElement {
+  const root = el('div', 'bp-panel');
+  root.appendChild(el('div', 'bp-panel-title', 'Fill & lasso'));
+  root.appendChild(boilRows(s, onChange));
+  return root;
+}
+
+function boilRows(s: BrushSettings, changed: () => void): HTMLElement {
+  const box = el('div');
+  box.appendChild(el('div', 'bp-row-label bp-sub', 'Boil'));
+  box.appendChild(chips(BOIL_TYPES, BOIL_LABELS, s.boil.type, (t) => {
     s.boil = { ...s.boil, type: t };
     strength.row.classList.toggle('off', t === 'none');
     changed();
@@ -304,9 +396,8 @@ export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: s
   const strength = slider('Strength', 0, MAX_STRENGTH, s.boil.strength, (v) => { s.boil = { ...s.boil, strength: v }; strength.out.textContent = String(v); changed(); });
   strength.out.textContent = String(s.boil.strength);
   strength.row.classList.toggle('off', s.boil.type === 'none');
-  root.appendChild(strength.row);
-  if (pressure && !NO_PRESSURE_BRUSHES.includes(brush)) root.appendChild(pressureSection(brush, s, pressure, changed));
-  return root;
+  box.appendChild(strength.row);
+  return box;
 }
 
 /** Merge: new strokes join overlapping ones of the same look (one shape, no darker overlaps, one torn outline). */
