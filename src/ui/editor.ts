@@ -234,6 +234,17 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   animViewBtn.type = 'button'; animViewBtn.title = 'Animation view'; animViewBtn.setAttribute('aria-label', 'Animation view');
   frameBar.append(playBtn, frameList, addFrameBtn, moreFrameBtn, animViewBtn);
 
+  // ‹ 3/24 ›: steps through the frames from just under the canvas, where the pen already is.
+  const stepper = el('div', 'bp-stepper');
+  const stepBtn = (text: string, label: string, by: number) => {
+    const b = el('button', 'bp-step', text);
+    b.type = 'button'; b.title = label; b.setAttribute('aria-label', label);
+    b.addEventListener('click', () => goFrame(cur + by));
+    return b;
+  };
+  const stepLabel = el('span', 'bp-step-n');
+  stepper.append(stepBtn('‹', 'Previous frame', -1), stepLabel, stepBtn('›', 'Next frame', 1));
+
   // Animation view: a zoomable timeline with frame pictures docked along the bottom (replaces the small bar).
   const ANIMVIEW_KEY = 'boilpaint.animview.v1';
   let animView = safeStorage()?.getItem(ANIMVIEW_KEY) === '1';
@@ -265,7 +276,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     leave: () => setAnimView(false),
   });
 
-  shell.append(stage, top, rail.root, palette.root, frameBar, timeline.root, bar, toast, unfocusBtn, showTopBtn);
+  shell.append(stage, stepper, top, rail.root, palette.root, frameBar, timeline.root, bar, toast, unfocusBtn, showTopBtn);
   shell.classList.toggle('bp-animview', animView);
   shell.style.setProperty('--bp-ui', String(uiScale / 100));
   shell.classList.toggle('bp-notop', topHidden);
@@ -462,6 +473,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let lastFramesKey = '';
   function refreshFrames(): void {
     const n = frameCount(full);
+    const wasHidden = stepper.hidden;
+    stepper.hidden = n < 2 || playing;
+    stepLabel.textContent = `${cur + 1} / ${n}`;
+    if (wasHidden && !stepper.hidden) requestAnimationFrame(placeStepper); // after setup and layout
     playBtn.textContent = playing ? '❚❚' : '▶';
     playBtn.title = playing ? 'Pause' : 'Play';
     playBtn.disabled = !canPlay();
@@ -1996,7 +2011,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   });
 
   // Palms resting on the tools or colors press nothing (the canvas has its own palm rejection).
-  const unguard = [top, rail.root, palette.root, bar, frameBar].map((e) => guardTouches(e, () => performance.now() < tracker.penActiveUntil()));
+  const unguard = [top, rail.root, palette.root, bar, frameBar, stepper].map((e) => guardTouches(e, () => performance.now() < tracker.penActiveUntil()));
   {
     const saved = safeStorage()?.getItem(LAYOUT_KEY);
     if (saved === 'studio' || saved === 'compact') setLayout(saved);
@@ -2057,6 +2072,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     dirty = true;
     overlayDirty = true;
     placeFrame();
+    placeStepper();
   }
 
   function placeFrame(): void {
@@ -2069,6 +2085,28 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
 
   /** Fit the artboard into the space between the rail, the palette and the top bar. */
   function fit(): View {
+    const { s, l, r, t, bottom } = freeArea();
+    // In the studio layout the frame strip sits under the canvas area, between the sidebars.
+    const sided = layout !== 'simple' && !focus;
+    const z = uiScale / 100; // the strip is zoomed with the buttons, so its own lengths count in zoomed px
+    frameBar.style.left = sided ? `${(l + r) / 2 / z}px` : '';
+    frameBar.style.maxWidth = sided ? `${Math.max(160, r - l - 24) / z}px` : '';
+    const room = stepper.hidden ? 0 : 36; // the frame stepper's row (fitView adds its own margin)
+    const w = Math.max(100, r - l), h = Math.max(100, s.height - t - bottom - room);
+    const v = fitView(p.width, p.height, w * dpr, h * dpr, 24 * dpr);
+    return { ...v, tx: v.tx + l * dpr, ty: v.ty + t * dpr };
+  }
+
+  /** The frame stepper sits centered over the free canvas area, just above the frame strip. */
+  function placeStepper(): void {
+    if (stepper.hidden) return;
+    const { l, r, bottom } = freeArea();
+    stepper.style.left = `${(l + r) / 2}px`;
+    stepper.style.bottom = `${bottom + 10}px`;
+  }
+
+  /** The stage's free space (CSS px from its edges) between the panels, the top bar and the frame strip. */
+  function freeArea(): { s: DOMRect; l: number; r: number; t: number; bottom: number } {
     const s = stage.getBoundingClientRect();
     let l = 0, r = s.width, t = 0, bottom = 0;
     if (!focus) {
@@ -2085,14 +2123,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
         if (fb.height > 0) bottom = Math.max(bottom, s.bottom - fb.top);
       }
     }
-    // In the studio layout the frame strip sits under the canvas area, between the sidebars.
-    const sided = layout !== 'simple' && !focus;
-    const z = uiScale / 100; // the strip is zoomed with the buttons, so its own lengths count in zoomed px
-    frameBar.style.left = sided ? `${(l + r) / 2 / z}px` : '';
-    frameBar.style.maxWidth = sided ? `${Math.max(160, r - l - 24) / z}px` : '';
-    const w = Math.max(100, r - l), h = Math.max(100, s.height - t - bottom);
-    const v = fitView(p.width, p.height, w * dpr, h * dpr, 24 * dpr);
-    return { ...v, tx: v.tx + l * dpr, ty: v.ty + t * dpr };
+    return { s, l, r, t, bottom };
   }
 
   const resize = () => {
