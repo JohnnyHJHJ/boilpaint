@@ -5,7 +5,7 @@ import { ICONS } from './icons';
 import type { StudioHost } from './studio';
 import {
   BOIL_LABELS, BOIL_TYPES, BRUSHES, BRUSH_LABELS, DRAWING_BRUSHES, MAX_STRENGTH, MIXED_BRUSHES, NO_PRESSURE_BRUSHES, SHAPE_LABELS,
-  clampSize, el, groupOf, iconButton, isBrush,
+  brushTile, clampSize, el, groupOf, iconButton, isBrush,
   sizeToSlider, sliderToSize, toolLabel, type SettingsKey, type ShapeKind, type ToolId,
 } from './tools';
 
@@ -46,8 +46,18 @@ export function buildCompact(host: CompactHost): Compact {
   }
   // Which mixed-media brush: shown while one is in use.
   const mixedRow = el('div', 'bp-c-kinds bp-c-brushes');
+  /** Tiny sample strokes (no names: the tooltip has them); redrawn when the color or theme changes. */
+  const mini = (b: BrushId) => {
+    const c = brushTile(b, host.settings[b], host.color(), { curve: host.curve.curve, w: 40, h: 18, name: false });
+    c.classList.add('bp-c-mini');
+    return c;
+  };
+  const repaint = (c: HTMLButtonElement) => {
+    const b = c.dataset.brush as BrushId;
+    c.replaceChildren(...brushTile(b, host.settings[b], host.color(), { curve: host.curve.curve, w: 40, h: 18, name: false }).childNodes);
+  };
   const mixedBtns = MIXED_BRUSHES.map((b) => {
-    const c = iconButton(b, BRUSH_LABELS[b], 'bp-c-mini');
+    const c = mini(b);
     c.addEventListener('click', () => host.setTool(b));
     mixedRow.appendChild(c);
     return [b, c] as const;
@@ -73,7 +83,7 @@ export function buildCompact(host: CompactHost): Compact {
   });
   const brushRow = el('div', 'bp-c-kinds bp-c-brushes'); // which brush fills and shapes borrow
   const brushBtns = BRUSHES.map((b) => {
-    const c = iconButton(b, BRUSH_LABELS[b], 'bp-c-mini');
+    const c = mini(b);
     c.addEventListener('click', () => host.setBrushKeepTool(b));
     brushRow.appendChild(c);
     return [b, c] as const;
@@ -199,6 +209,8 @@ export function buildCompact(host: CompactHost): Compact {
   const refreshTool = show;
   function refreshColor(): void {
     current.style.background = host.color();
+    for (const [, c] of mixedBtns) repaint(c);
+    for (const [, c] of brushBtns) repaint(c);
     sets.mark();
   }
   refreshTool();

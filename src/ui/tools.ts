@@ -5,6 +5,7 @@ import { drawItem, type AssetCache } from '../render/brushes';
 import { ICONS } from './icons';
 import { alphaFactor, sizeFactor, type PressureCurve } from '../model/pressure';
 import { curveEditor, type CurveHost } from './pressure-ui';
+import { contrast, cssVar } from './theme';
 
 export type ToolId = BrushId | 'eraser' | 'fill' | 'lasso' | 'eyedropper' | 'shape' | 'select';
 export type ShapeKind = 'line' | 'rect' | 'ellipse';
@@ -220,12 +221,31 @@ export function preview(brush: BrushId | 'eraser', s: BrushSettings, color: stri
   return c;
 }
 
+/** The color a brush sample is drawn in: the current color, or the ink when that would vanish on the tile. */
+export function sampleColor(color: string, tileBg: string, ink: string): string {
+  return contrast(color, tileBg) < 1.6 ? ink : color;
+}
+
+/** A brush picker tile: the brush's sample stroke first, its name small underneath (or only as a tooltip). */
+export function brushTile(b: BrushId, s: BrushSettings, color: string,
+  opts: { curve?: () => PressureCurve; w: number; h: number; name: boolean }): HTMLButtonElement {
+  const t = el('button', 'bp-btile');
+  t.type = 'button';
+  t.dataset.brush = b;
+  t.title = LABELS[b];
+  t.setAttribute('aria-label', LABELS[b]);
+  const ink = sampleColor(color, cssVar('--bp-panel', '#ffffff'), cssVar('--bp-ink', '#3c2e5c'));
+  t.appendChild(preview(b, s, ink, opts.curve, opts.w, opts.h));
+  if (opts.name) t.appendChild(el('span', 'bp-btile-name', LABELS[b]));
+  return t;
+}
+
 /** Settings popover body for a brush (size, opacity, boil type, strength) or the eraser (size only). */
 export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: string, onChange: () => void, pressure?: CurveHost): HTMLElement {
   const root = el('div', 'bp-panel');
   const head = el('div', 'bp-panel-title', LABELS[brush]);
   root.appendChild(head);
-  const pv = preview(brush, s, color, pressure?.curve) as HTMLCanvasElement & { redraw(): void };
+  const pv = preview(brush, s, sampleColor(color, cssVar('--bp-panel', '#ffffff'), cssVar('--bp-ink', '#3c2e5c')), pressure?.curve) as HTMLCanvasElement & { redraw(): void };
   root.appendChild(pv);
   const changed = () => { pv.redraw(); onChange(); };
 

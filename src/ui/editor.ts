@@ -37,7 +37,7 @@ import { SCHEMES, SCHEME_IDS, SCHEME_LABELS, applyScheme, loadScheme, saveScheme
 import { alphaFactor, loadCurve, saveCurve, sizeFactor, type PressureCurve } from '../model/pressure';
 import { PAPER_LABELS, PAPER_TYPES, paperTile } from '../render/paper';
 import {
-  BOIL_LABELS, BRUSHES, BRUSH_GROUP_LABELS, BRUSH_LABELS, MAX_SIZE, brushesIn, groupOf, type BrushGroup, SHAPE_LABELS, brushPanel, buildRail, chips, el, iconButton, isBrush, loadSettings,
+  BOIL_LABELS, BRUSHES, BRUSH_GROUP_LABELS, BRUSH_LABELS, MAX_SIZE, brushesIn, groupOf, type BrushGroup, SHAPE_LABELS, brushPanel, brushTile, buildRail, chips, el, iconButton, isBrush, loadSettings,
   safeStorage, saveSettings, sizeToSlider, sliderToSize, type BrushSettings, type RailSlot, type SettingsKey, type ShapeKind, type ToolId,
 } from './tools';
 
@@ -750,9 +750,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     };
     const fillRow = (g: BrushGroup) => {
       row.replaceChildren();
+      row.style.gridTemplateColumns = `repeat(${g === 'drawing' ? 3 : 4}, 1fr)`;
       for (const b of brushesIn(g)) {
-        const btn = iconButton(b, BRUSH_LABELS[b], 'bp-brushpick');
-        btn.dataset.brush = b;
+        const btn = brushTile(b, settings[b], palette.color(), { curve: curveHost.curve, w: 72, h: 28, name: true });
+        btn.classList.add('bp-brushpick');
         btn.classList.toggle('on', b === shown);
         btn.addEventListener('click', () => {
           if (select) setTool(b); else { lastBrush = b; setTool(tool); }
@@ -801,7 +802,23 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       panel.querySelector('.bp-panel-title')?.remove();
       holder.replaceChildren(panel);
     };
-    box.appendChild(chips<BrushId>(BRUSHES, BRUSH_LABELS, lastBrush, (b) => { lastBrush = b; setTool('shape'); renderBrush(); }));
+    const tiles = el('div', 'bp-brushgrid');
+    for (const g of ['drawing', 'mixed'] as BrushGroup[]) {
+      const row = el('div', 'bp-brushrow');
+      row.style.gridTemplateColumns = `repeat(${g === 'drawing' ? 3 : 4}, 1fr)`;
+      for (const b of brushesIn(g)) {
+        const btn = brushTile(b, settings[b], palette.color(), { curve: curveHost.curve, w: 72, h: 28, name: true });
+        btn.classList.add('bp-brushpick');
+        btn.classList.toggle('on', b === lastBrush);
+        btn.addEventListener('click', () => {
+          lastBrush = b; setTool('shape'); renderBrush();
+          tiles.querySelectorAll('.bp-brushpick').forEach((x) => x.classList.toggle('on', (x as HTMLElement).dataset.brush === b));
+        });
+        row.appendChild(btn);
+      }
+      tiles.appendChild(row);
+    }
+    box.appendChild(tiles);
     renderBrush();
     box.appendChild(holder);
     return box;

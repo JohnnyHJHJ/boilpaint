@@ -89,7 +89,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 .bp-brushrow { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; background: var(--bp-field); border-radius: 14px; padding: 4px; }
 .bp-brushpick { height: 44px; border: 0; background: none; border-radius: 10px; padding: 0; cursor: pointer; display: grid; place-items: center; touch-action: manipulation; }
 .bp-brushpick { color: var(--bp-ink); }
-.bp-brushpick svg { width: 28px; height: 28px; }
 .bp-brushpick.on { color: var(--bp-accent); }
 .bp-brushpick.on { background: var(--bp-field); box-shadow: inset 0 0 0 2px var(--bp-accent); }
 
@@ -514,10 +513,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
   font: inherit; color: var(--bp-ink); touch-action: manipulation; flex: none;
 }
 .bp-subrow.on { background: var(--bp-accent-soft); box-shadow: inset 0 0 0 2px var(--bp-accent); }
-.bp-sub-name {
-  position: absolute; right: 8px; bottom: 3px; font-size: 12px; font-weight: 600; pointer-events: none;
-  text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff;
-}
 .bp-sub-kinds { display: flex; gap: 6px; flex-wrap: wrap; }
 .bp-sub-label { margin: 4px 0 0; font-size: 12px; }
 .bp-sub-note { font-size: 13px; }
@@ -618,7 +613,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 .bp-sub-list > :not(.bp-subrow) { grid-column: 1 / -1; }
 .bp-subrow { padding: 2px; border-radius: 8px; }
 .bp-side .bp-subrow .bp-preview { aspect-ratio: 120 / 30; border-radius: 6px; }
-.bp-sub-name { right: 5px; bottom: 1px; font-size: 10.5px; }
 .bp-sub-note { font-size: 12px; }
 .bp-side .bp-prop .bp-preview { display: none; } /* the brush list above already shows the stroke */
 .bp-side .bp-panel.bp-nested { gap: 4px; }
@@ -709,3 +703,22 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 .bp-num, .bp-text, .bp-hex { border: 1.5px solid var(--bp-line); background: var(--bp-field); }
 .bp-export-ready { box-shadow: inset 0 0 0 1.5px var(--bp-line); }
 .bp-modal-back { background: color-mix(in srgb, var(--bp-ink) 40%, transparent); }
+
+/* ---- brush tiles: the stroke first, the name small under it ---- */
+.bp-btile {
+  display: flex; flex-direction: column; align-items: stretch; gap: 0; border: 0; padding: 2px 2px 1px; cursor: pointer;
+  background: var(--bp-field); border-radius: 9px; box-shadow: inset 0 0 0 1.5px var(--bp-line); color: var(--bp-ink);
+  font: inherit; touch-action: manipulation; min-width: 0;
+}
+.bp-btile .bp-preview { display: block; width: 100%; height: auto; align-self: stretch; background: transparent; border-radius: 6px; }
+.bp-btile-name { font-size: 11px; font-weight: 500; color: var(--bp-soft); text-align: center; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bp-btile.on, .bp-btile.active { background: var(--bp-accent-soft); box-shadow: inset 0 0 0 2px var(--bp-accent); }
+.bp-btile.on .bp-btile-name, .bp-btile.active .bp-btile-name { color: var(--bp-ink); }
+.bp-brushrow { gap: 4px; padding: 0; background: none; }
+.bp-brushpick { height: auto; display: flex; }
+.bp-brushpick .bp-preview { aspect-ratio: 72 / 28; }
+.bp-brushgrid { display: flex; flex-direction: column; gap: 6px; }
+.bp-side .bp-subrow .bp-preview { aspect-ratio: 120 / 30; background: transparent; }
+.bp-c-mini.bp-btile { width: auto; height: auto; padding: 2px; }
+.bp-c-mini .bp-preview { aspect-ratio: 40 / 18; }
+.bp-c-brushes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; }

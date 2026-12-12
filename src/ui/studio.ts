@@ -6,7 +6,7 @@ import { buildLayersPanel, type LayersCtx } from './layers-panel';
 import { colorSetView } from './palette-panel';
 import type { CurveHost } from './pressure-ui';
 import {
-  BRUSH_GROUP_LABELS, BRUSH_LABELS, SHAPE_LABELS, brushPanel, brushesIn, groupOf, type BrushGroup, el, iconButton, isBrush, preview, safeStorage, toolLabel,
+  BRUSH_GROUP_LABELS, BRUSH_LABELS, SHAPE_LABELS, brushPanel, brushTile, brushesIn, groupOf, type BrushGroup, el, iconButton, isBrush, safeStorage, toolLabel,
   type AllSettings, type SettingsKey, type ShapeKind, type ToolId,
 } from './tools';
 
@@ -213,12 +213,9 @@ export function buildStudio(host: StudioHost): Studio {
     listKey = key;
     listBox.replaceChildren();
     const brushRow = (br: BrushId, keepTool: boolean) => {
-      const row = el('button', 'bp-subrow');
-      row.type = 'button';
-      row.dataset.brush = br;
+      const row = brushTile(br, host.settings[br], host.color(), { curve: host.curve.curve, w: 120, h: 30, name: true });
+      row.classList.add('bp-subrow');
       row.classList.toggle('on', br === b && (keepTool || isBrush(t)));
-      const pv = preview(br, host.settings[br], host.color(), host.curve.curve, 120, 30);
-      row.append(pv, el('span', 'bp-sub-name', BRUSH_LABELS[br]));
       row.addEventListener('click', () => (keepTool ? host.setBrushKeepTool(br) : host.setTool(br)));
       return row;
     };
