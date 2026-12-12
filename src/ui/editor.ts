@@ -16,7 +16,7 @@ import {
   isVideo, layerHasContent, setAnim, setAnimated, storeFrame, undoFps,
 } from '../model/anim';
 import { addVideoLayer, videoAssetsAt, videoImportFits } from '../model/video';
-import { effectDepth, FILL_EFFECTS, LASSO_LABELS, LASSO_NOTES, roughenLoop, type LassoLook } from '../model/mixed-media';
+import { effectDepth, isLassoPaper, LASSO_LOOKS, LASSO_NOTES, LASSO_PAPER, lassoPaperItem, roughenLoop, type LassoLook } from '../model/mixed-media';
 import { openVideoImport } from './import-video';
 import { isVideoFile } from '../model/video-sampling';
 import { setScan } from '../model/scan';
@@ -26,10 +26,13 @@ import {
 } from '../model/types';
 import { decodeBitmap } from '../render/assets';
 import { drawItem, type AssetCache } from '../render/brushes';
+import { mergeLayout } from '../model/merge';
+import { drawOp } from '../render/torn';
 import { Compositor } from '../render/compositor';
 import { canvasToScreen, fitView, zoomAround, type View } from '../render/view';
 import { openImageImport } from './import-image';
 import { MAX_LAYERS, openLayersPanel, type LayersCtx } from './layers-panel';
+import { loadSavedBrushes, nextBrushName, saveSavedBrushes, type SavedBrush } from './saved-brushes';
 import { buildStudio, type Studio } from './studio';
 import { buildCompact, type Compact } from './compact';
 import { colorWheel } from './color-wheel';
@@ -46,8 +49,8 @@ import { SCHEMES, SCHEME_IDS, SCHEME_LABELS, applyScheme, loadScheme, saveScheme
 import { alphaFactor, loadCurve, saveCurve, sizeFactor, type PressureCurve } from '../model/pressure';
 import { PAPER_LABELS, PAPER_TYPES, paperTile } from '../render/paper';
 import {
-  BOIL_LABELS, BRUSHES, BRUSH_GROUP_LABELS, BRUSH_LABELS, MAX_SIZE, brushesIn, groupOf, type BrushGroup, SHAPE_LABELS, brushPanel, brushTile, buildRail, chips, el, iconButton, isBrush, loadSettings,
-  safeStorage, saveSettings, sizeToSlider, sliderToSize, type BrushSettings, type RailSlot, type SettingsKey, type ShapeKind, type ToolId,
+  BOIL_LABELS, BRUSHES, BRUSH_GROUP_LABELS, MAX_SIZE, brushesIn, groupOf, type BrushGroup, SHAPE_LABELS, brushPanel, brushTile, buildRail, chips, el, iconButton, isBrush, loadSettings,
+  lassoTile, safeStorage, saveSettings, settingsKeyFor, sizeToSlider, sliderToSize, type BrushSettings, type RailSlot, type SettingsKey, type ShapeKind, type ToolId,
   DEFAULT_INSIDE,
 } from './tools';
 
@@ -123,6 +126,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let lastBrush: BrushId = savedTool.lastBrush;
   let shapeKind: ShapeKind = savedTool.shape;
   let lassoLook: LassoLook = savedTool.lasso;
+  const savedBrushes: SavedBrush[] = loadSavedBrushes();
+  let activeSaved: SavedBrush | null = null;
+  let stashed: BrushSettings | null = null; // the brush's own settings while a saved brush borrows its slot
   let toolBeforePick: ToolId | null = null;
   let hiddenIds: string[] | null = null; // items drawn by the selection overlay instead of GL
   let imagePreview: { layerId: string; m: Mat2D } | null = null;
@@ -190,7 +196,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     panelsColor();
     if (live?.kind === 'pick') return;
     if (tool === 'select' && sel.active) return; // keep the selection so Recolor can use the new color
-    if (tool === 'eraser' || tool === 'select' || tool === 'eyedropper') setTool(lastBrush);
+    if (tool === 'eraser' || tool === 'select' || tool === 'eyedropper') setTool(lastBrush, true);
   }, () => (leftHanded ? 'right' : 'left'));
   const toast = el('div', 'bp-toast');
   const bar = el('div', 'bp-selbar');
@@ -228,6 +234,17 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   animViewBtn.type = 'button'; animViewBtn.title = 'Animation view'; animViewBtn.setAttribute('aria-label', 'Animation view');
   frameBar.append(playBtn, frameList, addFrameBtn, moreFrameBtn, animViewBtn);
 
+  // ‹ 3/24 ›: steps through the frames from just under the canvas, where the pen already is.
+  const stepper = el('div', 'bp-framestep');
+  const stepBtn = (text: string, label: string, by: number) => {
+    const b = el('button', 'bp-framestep-btn', text);
+    b.type = 'button'; b.title = label; b.setAttribute('aria-label', label);
+    b.addEventListener('click', () => goFrame(cur + by));
+    return b;
+  };
+  const stepLabel = el('span', 'bp-framestep-n');
+  stepper.append(stepBtn('‹', 'Previous frame', -1), stepLabel, stepBtn('›', 'Next frame', 1));
+
   // Animation view: a zoomable timeline with frame pictures docked along the bottom (replaces the small bar).
   const ANIMVIEW_KEY = 'boilpaint.animview.v1';
   let animView = safeStorage()?.getItem(ANIMVIEW_KEY) === '1';
@@ -259,7 +276,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     leave: () => setAnimView(false),
   });
 
-  shell.append(stage, top, rail.root, palette.root, frameBar, timeline.root, bar, toast, unfocusBtn, showTopBtn);
+  shell.append(stage, stepper, top, rail.root, palette.root, frameBar, timeline.root, bar, toast, unfocusBtn, showTopBtn);
   shell.classList.toggle('bp-animview', animView);
   shell.style.setProperty('--bp-ui', String(uiScale / 100));
   shell.classList.toggle('bp-notop', topHidden);
@@ -456,6 +473,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let lastFramesKey = '';
   function refreshFrames(): void {
     const n = frameCount(full);
+    const wasHidden = stepper.hidden;
+    stepper.hidden = n < 2 || playing;
+    stepLabel.textContent = `${cur + 1} / ${n}`;
+    if (wasHidden !== stepper.hidden) requestAnimationFrame(() => { if (fitted) setView(fit()); else placeStepper(); }); // after setup; make room
     playBtn.textContent = playing ? '❚❚' : '▶';
     playBtn.title = playing ? 'Pause' : 'Play';
     playBtn.disabled = !canPlay();
@@ -497,7 +518,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     popover.close();
     shell.classList.toggle('bp-animview', on);
     refreshFrames();
-    if (fitted) setView(fit());
+    if (fitted) setView(fit()); else placeStepper();
   }
   animViewBtn.addEventListener('click', () => setAnimView(true));
 
@@ -645,7 +666,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       if (!items.length) continue;
       tg.globalCompositeOperation = 'source-over';
       tg.clearRect(0, 0, tmp.width, tmp.height);
-      for (const it of items) drawItem(tg, it, deps.assets);
+      for (const op of mergeLayout(items)) drawOp(tg, op, deps.assets);
       tg.globalCompositeOperation = 'source-in';
       tg.fillStyle = color;
       tg.fillRect(0, 0, tmp.width, tmp.height);
@@ -858,9 +879,11 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   }
 
   // ---------- tools ----------
-  function setTool(t: ToolId): void {
+  /** `keepSaved`: a return to the brush in use (after the eraser, say) keeps a saved brush on. */
+  function setTool(t: ToolId, keepSaved = !isBrush(tool)): void {
     if (tool === 'select' && t !== 'select') endSelection(true);
     if (isBrush(t)) lastBrush = t;
+    if (activeSaved && (lastBrush !== activeSaved.brush || (isBrush(t) && !keepSaved))) leaveSaved();
     // The eyedropper hands back to the tool you came from after one pick.
     toolBeforePick = t === 'eyedropper' ? (tool === 'eyedropper' ? toolBeforePick : tool) : null;
     tool = t;
@@ -880,7 +903,52 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (panel) popover.open(btn, panel, railSide());
   }
 
-  const persistSettings = () => { saveSettings(settings); refreshSize(); };
+  const persistSettings = () => {
+    saveSettings(activeSaved && stashed ? { ...settings, [activeSaved.brush]: stashed } : settings);
+    saveSavedBrushes(savedBrushes);
+    refreshSize();
+  };
+
+  // ---------- saved brushes: a brush's settings under a name, with their own button ----------
+  function leaveSaved(): void {
+    if (!activeSaved) return;
+    if (stashed) settings[activeSaved.brush] = stashed;
+    activeSaved = null; stashed = null;
+  }
+  function useSaved(id: string): void {
+    const sb = savedBrushes.find((b) => b.id === id);
+    if (!sb) return;
+    popover.close();
+    setTool(sb.brush);
+    stashed = settings[sb.brush];
+    settings[sb.brush] = sb.settings; // edits now change the saved brush
+    activeSaved = sb;
+    refreshSize();
+  }
+  function saveBrush(): void {
+    const key = settingsKeyFor(tool, lastBrush, lassoLook);
+    if (!key || key === 'eraser' || key === 'fill') return;
+    const sb: SavedBrush = { id: newId(), name: nextBrushName(savedBrushes, key), brush: key, settings: structuredClone(settings[key]) };
+    savedBrushes.push(sb);
+    saveSavedBrushes(savedBrushes);
+    say(`Saved as ${sb.name}`);
+    if (isBrush(tool)) useSaved(sb.id); else refreshSize();
+  }
+  function removeSaved(id: string): void {
+    const i = savedBrushes.findIndex((b) => b.id === id);
+    if (i < 0) return;
+    if (activeSaved?.id === id) leaveSaved();
+    savedBrushes.splice(i, 1);
+    saveSavedBrushes(savedBrushes);
+    refreshSize();
+  }
+  function renameSaved(id: string, name: string): void {
+    const sb = savedBrushes.find((b) => b.id === id);
+    if (!sb || !name.trim()) return;
+    sb.name = name.trim().slice(0, 40);
+    saveSavedBrushes(savedBrushes);
+    refreshSize();
+  }
   /** The pressure curve, shared by every brush panel (and the studio sidebar). */
   const curveHost = {
     curve: () => curve,
@@ -891,7 +959,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   function refreshSize(): void {
     const key = sizeKey(), st = settings[key];
     if (!sizing) sizeRange.value = String(sizeToSlider(st.size));
-    chipSize.textContent = String(st.size);
+    chipSize.textContent = key === 'fill' ? '' : String(st.size); // fills have no size, only their boil
     const d = Math.round(4 + 22 * Math.sqrt((st.size - 1) / (MAX_SIZE - 1)));
     chipDot.style.width = chipDot.style.height = d + 'px';
     chipDot.style.background = key === 'eraser' ? '#ffffff' : palette.color();
@@ -911,7 +979,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   chip.addEventListener('click', () => {
     if (popover.isFor(chip)) { popover.close(); return; }
     const key = sizeKey();
-    const panel = key === 'eraser' ? toolPanel('eraser') : isBrush(tool) ? toolPanel(tool) : brushesPanel(lastBrush, false);
+    const panel = key === 'eraser' ? toolPanel('eraser') : isBrush(tool) || tool === 'fill' || tool === 'lasso' ? toolPanel(tool) : brushesPanel(lastBrush, false);
     if (panel) popover.open(chip, panel, railSide());
   });
 
@@ -955,19 +1023,40 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (t === 'shape') return shapePanel();
     if (t === 'fill') {
       const box = el('div', 'bp-panel');
-      box.append(el('div', 'bp-panel-title', 'Fill'), el('p', 'bp-note', `Fills the area you tap, solid, with the ${BRUSH_LABELS[lastBrush]}'s boil.`));
+      box.append(el('div', 'bp-panel-title', 'Fill'), el('p', 'bp-note', 'Fills the area you tap, solid.'));
+      const panel = brushPanel('fill', settings.fill, palette.color(), persistSettings);
+      panel.classList.add('bp-nested');
+      panel.querySelector('.bp-panel-title')?.remove();
+      box.appendChild(panel);
       return box;
     }
-    if (t === 'lasso') {
-      const box = el('div', 'bp-panel');
-      const note = el('p', 'bp-note');
-      const say = () => { note.textContent = `${LASSO_NOTES[lassoLook]}. It boils like the ${BRUSH_LABELS[lastBrush]}.`; };
-      box.append(el('div', 'bp-panel-title', 'Lasso'),
-        chips<LassoLook>(FILL_EFFECTS, LASSO_LABELS, lassoLook, (k) => { lassoLook = k; setTool('lasso'); say(); }), note);
-      say();
-      return box;
-    }
+    if (t === 'lasso') return lassoPanel();
     return null;
+  }
+
+  /** The lasso's looks as sample tiles, then the settings the chosen look uses. */
+  function lassoPanel(): HTMLElement {
+    const box = el('div', 'bp-panel');
+    box.appendChild(el('div', 'bp-panel-title', 'Lasso'));
+    const grid = el('div', 'bp-brushrow');
+    grid.style.gridTemplateColumns = 'repeat(4, 1fr)';
+    const holder = el('div');
+    const render = () => {
+      grid.querySelectorAll<HTMLElement>('.bp-btile').forEach((x) => x.classList.toggle('on', x.dataset.look === lassoLook));
+      const key = settingsKeyFor('lasso', lastBrush, lassoLook)!;
+      const panel = brushPanel(key, settings[key], palette.color(), persistSettings, curveHost, palette.color2());
+      panel.classList.add('bp-nested');
+      holder.replaceChildren(el('p', 'bp-note', `${LASSO_NOTES[lassoLook]}.`), panel);
+    };
+    for (const k of LASSO_LOOKS) {
+      const tile = lassoTile(k, settings, palette.color(), palette.color2(), 72, 28);
+      tile.classList.add('bp-brushpick');
+      tile.addEventListener('click', () => { lassoLook = k; setTool('lasso'); render(); });
+      grid.appendChild(tile);
+    }
+    box.append(grid, holder);
+    render();
+    return box;
   }
 
   function shapePanel(): HTMLElement {
@@ -1049,7 +1138,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     popover.close();
     focus = on;
     shell.classList.toggle('bp-focus', on);
-    if (fitted) setView(fit());
+    if (fitted) setView(fit()); else placeStepper();
   }
   focusBtn.addEventListener('click', () => setFocus(true));
   unfocusBtn.addEventListener('click', () => setFocus(false));
@@ -1077,7 +1166,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   }
   const sidebarHost = () => ({
     tool: () => tool, lastBrush: () => lastBrush, shapeKind: () => shapeKind,
-    setTool: (t: ToolId) => { popover.close(); setTool(t); },
+    setTool: (t: ToolId) => { popover.close(); setTool(t, false); }, // a pick in the sidebar leaves a saved brush
     setBrushKeepTool: (b: BrushId) => { lastBrush = b; setTool(tool); },
     setShape: (k: ShapeKind) => { shapeKind = k; setTool('shape'); },
     lassoLook: () => lassoLook,
@@ -1087,12 +1176,15 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     editColor: () => palette.editColor(), color2: () => palette.color2(), editing: () => palette.editing(),
     setEditing: (e: 'main' | 'second') => palette.setEditing(e), swapColors: () => palette.swap(),
     curve: curveHost, layers: layersCtx,
-    layoutChanged: () => { if (fitted) setView(fit()); },
+    savedBrushes: () => savedBrushes, activeSaved: () => activeSaved?.id ?? null,
+    useSaved, saveBrush, removeSaved, renameSaved,
+    layoutChanged: () => { if (fitted) setView(fit()); else placeStepper(); },
   });
   const guardPanel = (e: HTMLElement) => unguard.push(guardTouches(e, () => performance.now() < tracker.penActiveUntil()));
 
   function setLayout(next: Layout): void {
     popover.close();
+    if (next !== 'studio') leaveSaved(); // saved brushes live in the Studio sidebar
     layout = next;
     studioOn = next === 'studio';
     if (studioOn && !studio) {
@@ -1134,14 +1226,14 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     try { safeStorage()?.setItem(LAYOUT_KEY, next); } catch { /* ignore */ }
     if (studioOn) { studio!.refreshTool(); studio!.refreshColor(); studio!.refreshLayers(); }
     if (next === 'compact') { compact!.refreshTool(); compact!.refreshColor(); }
-    if (fitted) setView(fit());
+    if (fitted) setView(fit()); else placeStepper();
   }
 
   function setTopHidden(on: boolean): void {
     topHidden = on;
     shell.classList.toggle('bp-notop', on);
     try { safeStorage()?.setItem(TOPBAR_KEY, on ? 'hidden' : 'shown'); } catch { /* ignore */ }
-    if (fitted) setView(fit());
+    if (fitted) setView(fit()); else placeStepper();
   }
   showTopBtn.addEventListener('click', () => setTopHidden(false));
 
@@ -1149,7 +1241,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     uiScale = Math.max(UI_MIN, Math.min(UI_MAX, Math.round(v)));
     shell.style.setProperty('--bp-ui', String(uiScale / 100));
     try { safeStorage()?.setItem(UI_SCALE_KEY, String(uiScale)); } catch { /* ignore */ }
-    if (fitted) setView(fit());
+    if (fitted) setView(fit()); else placeStepper();
   }
 
   function setHand(left: boolean): void {
@@ -1157,7 +1249,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     shell.classList.toggle('bp-lefty', leftHanded);
     studio?.relayout();
     try { safeStorage()?.setItem(HAND_KEY, leftHanded ? 'left' : 'right'); } catch { /* ignore */ }
-    if (fitted) setView(fit());
+    if (fitted) setView(fit()); else placeStepper();
   }
 
   /** Layout, how big the buttons are, the top bar and the hand you draw with: everything about the screen in one place. */
@@ -1582,7 +1674,11 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     }
     if (!item || (dismissPress && isTap(item))) return;
     commitProject(appendItem(p, layer.id, item));
-    if (item.kind !== 'erase') { palette.noteUsed(item.color); panelsColor(); }
+    if (item.kind !== 'erase') {
+      if ((item.kind === 'stroke' || item.kind === 'shape') && item.brush === 'torn2' && item.color2) palette.noteUsed(item.color2);
+      palette.noteUsed(item.color);
+      panelsColor();
+    }
   }
 
   /** True when an item's points all sit within a few screen pixels of each other. */
@@ -1610,13 +1706,13 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     filling = true;
     // Capture the look at tap time: the color or brush may change while the mask encodes.
     const color = palette.color();
-    const { boil } = settings[lastBrush];
+    const { boil } = settings.fill;
     const opacity = 1; // a see-through fill would show the seam it covers under the line
     try {
       const W = p.width, H = p.height;
       const c = new OffscreenCanvas(W, H);
       const g = c.getContext('2d', { willReadFrequently: true })!;
-      for (const it of layer.items) drawItem(g, it, deps.assets);
+      for (const op of mergeLayout(layer.items)) drawOp(g, op, deps.assets); // as shown: merged pieces are one shape
       const rgba = g.getImageData(0, 0, W, H).data;
       const flood = floodFill(rgba, W, H, x, y);
       if (!flood) return;
@@ -1640,9 +1736,19 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (!layer || filling) return;
     const box = pointsBox(pts, p.width, p.height, 1);
     if (!box) return;
+    if (isLassoPaper(lassoLook)) {
+      // the torn paper brushes, as one closed piece along the loop
+      const brush = LASSO_PAPER[lassoLook];
+      const item = lassoPaperItem({ id: newId(), look: lassoLook, loop: pts.map(r2), color: palette.color(), color2: palette.color2(), seed: randomSeed(), settings: settings[brush] });
+      commitProject(appendItem(p, layer.id, item));
+      if (item.color2) palette.noteUsed(item.color2);
+      palette.noteUsed(item.color);
+      panelsColor();
+      return;
+    }
     filling = true;
     const color = palette.color();
-    const { boil } = settings[lastBrush];
+    const { boil } = settings.fill;
     const effect = lassoLook === 'fill' ? undefined : lassoLook;
     const depth = effectDepth(p.width, p.height);
     // A torn edge wanders in and out of the loop you drew.
@@ -1657,7 +1763,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       g.closePath();
       g.fillStyle = '#000';
       g.fill('nonzero');
-      await addFillMask(layer.id, mc, box, color, 1, boil, effect ? { effect, depth } : undefined);
+      await addFillMask(layer.id, mc, box, color, 1, boil, effect ? { effect: effect as FillEffect, depth } : undefined);
     } catch (err) {
       console.error('lasso fill failed', err);
       say('That fill did not work');
@@ -1828,8 +1934,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
 
   /** Which brush settings the size ring and the three-finger slide apply to. */
   function sizeKey(): SettingsKey {
-    if (tool === 'eraser') return 'eraser';
-    return isBrush(tool) ? tool : lastBrush;
+    return settingsKeyFor(tool, lastBrush, lassoLook) ?? lastBrush;
   }
 
   /** Screen (client px) to canvas coordinates. */
@@ -1906,7 +2011,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   });
 
   // Palms resting on the tools or colors press nothing (the canvas has its own palm rejection).
-  const unguard = [top, rail.root, palette.root, bar, frameBar].map((e) => guardTouches(e, () => performance.now() < tracker.penActiveUntil()));
+  const unguard = [top, rail.root, palette.root, bar, frameBar, stepper].map((e) => guardTouches(e, () => performance.now() < tracker.penActiveUntil()));
   {
     const saved = safeStorage()?.getItem(LAYOUT_KEY);
     if (saved === 'studio' || saved === 'compact') setLayout(saved);
@@ -1967,6 +2072,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     dirty = true;
     overlayDirty = true;
     placeFrame();
+    placeStepper();
   }
 
   function placeFrame(): void {
@@ -1979,6 +2085,28 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
 
   /** Fit the artboard into the space between the rail, the palette and the top bar. */
   function fit(): View {
+    const { s, l, r, t, bottom } = freeArea();
+    // In the studio layout the frame strip sits under the canvas area, between the sidebars.
+    const sided = layout !== 'simple' && !focus;
+    const z = uiScale / 100; // the strip is zoomed with the buttons, so its own lengths count in zoomed px
+    frameBar.style.left = sided ? `${(l + r) / 2 / z}px` : '';
+    frameBar.style.maxWidth = sided ? `${Math.max(160, r - l - 24) / z}px` : '';
+    const room = stepper.hidden ? 0 : 36; // the frame stepper's row (fitView adds its own margin)
+    const w = Math.max(100, r - l), h = Math.max(100, s.height - t - bottom - room);
+    const v = fitView(p.width, p.height, w * dpr, h * dpr, 24 * dpr);
+    return { ...v, tx: v.tx + l * dpr, ty: v.ty + t * dpr };
+  }
+
+  /** The frame stepper sits centered over the free canvas area, just above the frame strip. */
+  function placeStepper(): void {
+    if (stepper.hidden) return;
+    const { l, r, bottom } = freeArea();
+    stepper.style.left = `${(l + r) / 2}px`;
+    stepper.style.bottom = `${bottom + 10}px`;
+  }
+
+  /** The stage's free space (CSS px from its edges) between the panels, the top bar and the frame strip. */
+  function freeArea(): { s: DOMRect; l: number; r: number; t: number; bottom: number } {
     const s = stage.getBoundingClientRect();
     let l = 0, r = s.width, t = 0, bottom = 0;
     if (!focus) {
@@ -1995,14 +2123,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
         if (fb.height > 0) bottom = Math.max(bottom, s.bottom - fb.top);
       }
     }
-    // In the studio layout the frame strip sits under the canvas area, between the sidebars.
-    const sided = layout !== 'simple' && !focus;
-    const z = uiScale / 100; // the strip is zoomed with the buttons, so its own lengths count in zoomed px
-    frameBar.style.left = sided ? `${(l + r) / 2 / z}px` : '';
-    frameBar.style.maxWidth = sided ? `${Math.max(160, r - l - 24) / z}px` : '';
-    const w = Math.max(100, r - l), h = Math.max(100, s.height - t - bottom);
-    const v = fitView(p.width, p.height, w * dpr, h * dpr, 24 * dpr);
-    return { ...v, tx: v.tx + l * dpr, ty: v.ty + t * dpr };
+    return { s, l, r, t, bottom };
   }
 
   const resize = () => {
@@ -2077,7 +2198,7 @@ function loadToolState(): { tool: ToolId; lastBrush: BrushId; shape: ShapeKind; 
       tool: tools.includes(s.tool) ? s.tool : fallback.tool,
       lastBrush: BRUSHES.includes(s.lastBrush) ? s.lastBrush : fallback.lastBrush,
       shape: ['line', 'rect', 'ellipse'].includes(s.shape) ? s.shape : fallback.shape,
-      lasso: FILL_EFFECTS.includes(s.lasso) ? s.lasso : fallback.lasso,
+      lasso: LASSO_LOOKS.includes(s.lasso) ? s.lasso : fallback.lasso,
     };
   } catch {
     return fallback;

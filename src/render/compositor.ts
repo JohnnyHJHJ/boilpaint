@@ -1,4 +1,3 @@
-import { fillSpill, strokeSpill } from '../model/mixed-media';
 import { apply, invert, itemBounds } from '../model/geometry';
 import { splitRuns, type Run } from '../model/runs';
 import type { InsideBlend } from '../model/types';
@@ -6,7 +5,7 @@ import type { BoilSetting, BoilType, Layer, PictureLayer, Mat2D, Project } from 
 import { isPicture, type Item } from '../model/types';
 import { bakeCap, planBake } from './bake';
 import type { AssetCache } from './brushes';
-import { drawOp, opItems } from './torn';
+import { drawOp, itemSpill, opItems } from './torn';
 import {
   createCanvasTexture, createImageTexture, createProgram, createTarget, cssColorPremultiplied, deleteTarget, getGL,
   uploadBitmap, uploadRegion, uploadSub, type GL, type Program, type Target,
@@ -45,14 +44,10 @@ function clampBox(x0: number, y0: number, x1: number, y1: number, w: number, h: 
 /** Bounds a run's pass can touch: union of its draw items' bounds (scaled brush width included) plus how far its effect reaches. */
 export function runBounds(run: Run, w: number, h: number): Box | null {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const it of run.ops.flatMap(opItems)) {
+  for (const [op, it] of run.ops.flatMap((o) => opItems(o).map((i) => [o, i] as const))) {
     const b = itemBounds(it);
     if (b.w <= 0 && b.h <= 0) continue; // no geometry
-    // itemBounds pads by size/2 in item space; a scaling transform widens the brush too.
-    const t = it.transform;
-    const sc = Math.max(Math.hypot(t[0], t[1]), Math.hypot(t[2], t[3]));
-    const extra = it.kind === 'fill' ? fillSpill(it) : Math.max(0, sc - 1) * (it.size / 2) + 2
-      + strokeSpill(it.brush, it.size, it.kind === 'stroke' ? it.points : [...it.a, ...it.b]) * sc; // +2: brush stamp slop; fills: shadows
+    const extra = itemSpill(op, it); // a scaled brush's extra width, stamp slop, shadows
     x0 = Math.min(x0, b.x - extra); y0 = Math.min(y0, b.y - extra);
     x1 = Math.max(x1, b.x + b.w + extra); y1 = Math.max(y1, b.y + b.h + extra);
   }

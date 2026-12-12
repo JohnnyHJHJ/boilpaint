@@ -72,3 +72,14 @@ describe('opsBounds', () => {
     expect(opsBounds([{ ...s('A'), points: [500, 500] }], 100, 100)).toBeNull();
   });
 });
+
+describe('merged torn bounds', () => {
+  test('a small old member of a merged piece gets the big piece\'s shadow room', () => {
+    const t = (id: string, size: number, points: number[]): StrokeItem => ({ ...s(id), brush: 'torn', size, points, merge: true });
+    const ops = splitRuns([t('small', 4, [200, 300, 200, 400]), t('big', 120, [200, 440, 600, 440])])[0].ops;
+    expect(ops).toHaveLength(1);
+    const box = opsBounds(ops, 2000, 2000)!;
+    // the thin old stroke's top end (y 300) must get the newest member's shadow room (~58 px)
+    expect(box[1]).toBeLessThanOrEqual(300 - 58);
+  });
+});

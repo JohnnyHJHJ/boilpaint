@@ -18,7 +18,7 @@ export interface Inside { fill: 'color' | PaperType; opacity: number; blend: Ins
  * `merge`: drawn with Merge on (it joins overlapping Merge-on strokes of the same brush, color and boil).
  * `color2` / `inside`: the second color and middle of a torn two-tone stroke.
  */
-export interface StrokeItem extends ItemBase { kind: 'stroke'; brush: BrushId; color: string; size: number; opacity: number; points: number[]; boil: BoilSetting; seed: number; w?: number[]; a?: number[]; merge?: true; color2?: string; inside?: Inside }
+export interface StrokeItem extends ItemBase { kind: 'stroke'; brush: BrushId; color: string; size: number; opacity: number; points: number[]; boil: BoilSetting; seed: number; w?: number[]; a?: number[]; merge?: true; color2?: string; inside?: Inside; closed?: true /* a lasso piece: the loop's inside is paper too */ }
 export interface ShapeItem extends ItemBase { kind: 'shape'; shape: 'line' | 'rect' | 'ellipse'; brush: BrushId; color: string; size: number; opacity: number; a: [number, number]; b: [number, number]; boil: BoilSetting; seed: number; color2?: string; inside?: Inside }
 /**
  * Lasso looks beyond a flat fill: 'raise' lifts what is inside off the page (light from the top left, a shadow

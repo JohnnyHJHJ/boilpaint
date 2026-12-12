@@ -1,5 +1,6 @@
 import { mul } from '../model/geometry';
 import { insideOf, type MergeOp } from '../model/merge';
+import { fillSpill, strokeSpill } from '../model/mixed-media';
 import { mulberry32 } from '../model/rng';
 import type { PartOp, RunOp } from '../model/runs';
 import type { DrawItem, EraseItem, InsideBlend, Mat2D, StrokeItem } from '../model/types';
@@ -15,6 +16,20 @@ export function opItems(op: RunOp): DrawItem[] {
   if (op.kind === 'part') return op.of.kind === 'merge' ? op.of.members : [op.of];
   if (op.kind === 'erase') return [];
   return [op];
+}
+
+/**
+ * Canvas px an op's item may paint past its own swept area: a merged piece's shadow and tear follow its newest
+ * member, so a thin old member gets the newest one's room. Pure.
+ */
+export function itemSpill(op: RunOp, it: DrawItem): number {
+  if (it.kind === 'fill') return fillSpill(it);
+  const t = it.transform;
+  const sc = Math.max(Math.hypot(t[0], t[1]), Math.hypot(t[2], t[3]));
+  const own = strokeSpill(it.brush, it.size, it.kind === 'stroke' ? it.points : [...it.a, ...it.b]) * sc;
+  const items = opItems(op), top = items[items.length - 1];
+  const group = top !== it && top.kind === 'stroke' ? strokeSpill(top.brush, top.size, top.points) * sc : 0;
+  return Math.max(0, sc - 1) * (it.size / 2) + 2 + Math.max(own, group);
 }
 
 /**
@@ -79,7 +94,7 @@ function canvasPts(it: StrokeItem): number[] {
 function sweep(g: Ctx, members: StrokeItem[], cuts: EraseItem[][], ox: number, oy: number, shrink: number, assets: AssetCache): void {
   members.forEach((m, i) => {
     const w = m.size * scaleOf(m.transform) - shrink * 2;
-    if (w > 0.5) {
+    if (w > 0.5 || m.closed) {
       const pts = canvasPts(m);
       g.setTransform(1, 0, 0, 1, -ox, -oy);
       g.globalCompositeOperation = 'source-over';
@@ -89,7 +104,28 @@ function sweep(g: Ctx, members: StrokeItem[], cuts: EraseItem[][], ox: number, o
       g.lineJoin = 'round';
       g.beginPath();
       if (pts.length === 2) { g.arc(pts[0], pts[1], w / 2, 0, Math.PI * 2); g.fill(); }
-      else {
+      else if (m.closed) {
+        // a lasso piece: the loop's inside, pulled in by `shrink` (its edge rubbed off by a line that wide), worked out
+        // on its own so the rubbing doesn't eat members already swept
+        const W = g.canvas.width, H = g.canvas.height;
+        const c = can('torn-closed', W, H);
+        const cg = c.getContext('2d')!;
+        cg.setTransform(1, 0, 0, 1, -ox, -oy);
+        cg.fillStyle = cg.strokeStyle = '#fff';
+        cg.lineJoin = 'round';
+        cg.beginPath();
+        cg.moveTo(pts[0], pts[1]);
+        for (let k = 2; k + 1 < pts.length; k += 2) cg.lineTo(pts[k], pts[k + 1]);
+        cg.closePath();
+        cg.fill('nonzero');
+        if (shrink > 0) {
+          cg.globalCompositeOperation = 'destination-out';
+          cg.lineWidth = shrink * 2;
+          cg.stroke();
+        }
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.drawImage(c, 0, 0);
+      } else {
         g.moveTo(pts[0], pts[1]);
         for (let k = 2; k + 1 < pts.length; k += 2) g.lineTo(pts[k], pts[k + 1]);
         g.stroke();
@@ -265,7 +301,7 @@ function makePiece(members: StrokeItem[], cuts: EraseItem[][], ox: number, oy: n
     const fg = fl.getContext('2d')!;
     const rnd = mulberry32(seed ^ 0x5bd1e995);
     fg.fillStyle = '#fbf8ef';
-    const count = Math.min(4000, Math.round((W * H) / 260));
+    const count = Math.min(24000, Math.round((W * H) / 260)); // the same density on big pieces
     for (let i = 0; i < count; i++) {
       const x = rnd() * W, y = rnd() * H, l = (0.6 + rnd() * 2.2) * Math.max(1, sc), a = rnd() * Math.PI;
       fg.globalAlpha = 0.35 + rnd() * 0.5;

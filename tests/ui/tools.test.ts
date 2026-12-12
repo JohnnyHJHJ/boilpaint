@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { hexToRgb, hsvToRgb, pushRecent, rgbToHex, rgbToHsv } from '../../src/ui/palette-panel';
-import { DEFAULT_SETTINGS, SETTINGS_KEY, loadSettings, RepaintGate, sampleColor, sizeToSlider, sliderToSize } from '../../src/ui/tools';
+import { DEFAULT_SETTINGS, SETTINGS_KEY, loadSettings, rememberedBrush, settingsKeyFor, RepaintGate, sampleColor, sizeToSlider, sliderToSize } from '../../src/ui/tools';
 
 const mem = (v: string | null) => ({ getItem: (k: string) => (k === SETTINGS_KEY ? v : null) });
 
@@ -105,5 +105,32 @@ describe('piece 6 settings', () => {
     expect(s.torn2.merge).toBe(false);
     expect(s.torn2.inside).toEqual({ fill: 'kraft', opacity: 1, blend: 'multiply' });
     expect(s.torn.inside).toBeUndefined();
+  });
+});
+
+describe('brush groups in the sidebar', () => {
+  test('a remembered brush is kept only if it belongs to that group', () => {
+    expect(rememberedBrush('crayon', 'drawing')).toBe('crayon');
+    expect(rememberedBrush('watercolor', 'drawing')).toBe('pen');
+    expect(rememberedBrush('watercolor', 'mixed')).toBe('watercolor');
+    expect(rememberedBrush(42, 'mixed')).toBe('halftone');
+  });
+});
+
+describe('which settings a tool uses', () => {
+  test('fills and lassos have their own boil; torn lasso looks use the torn brushes; shapes borrow the brush', () => {
+    expect(settingsKeyFor('fill', 'pen', 'fill')).toBe('fill');
+    expect(settingsKeyFor('lasso', 'pen', 'raise')).toBe('fill');
+    expect(settingsKeyFor('lasso', 'pen', 'tornline')).toBe('torn');
+    expect(settingsKeyFor('lasso', 'pen', 'torntwo')).toBe('torn2');
+    expect(settingsKeyFor('shape', 'crayon', 'fill')).toBe('crayon');
+    expect(settingsKeyFor('marker', 'marker', 'fill')).toBe('marker');
+    expect(settingsKeyFor('eraser', 'pen', 'fill')).toBe('eraser');
+    expect(settingsKeyFor('select', 'pen', 'fill')).toBeNull();
+  });
+  test('fills start with a boil strong enough to see on a big shape, and old saves get it too', () => {
+    expect(DEFAULT_SETTINGS.fill.boil.strength).toBeGreaterThanOrEqual(120);
+    const s = loadSettings({ getItem: () => JSON.stringify({ pen: { size: 9 } }) });
+    expect(s.fill.boil).toEqual(DEFAULT_SETTINGS.fill.boil);
   });
 });

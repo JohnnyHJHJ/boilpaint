@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { FILL_EFFECTS, effectDepth, fillSpill, halftoneThreshold, offsetPolyline, pointAtDistance, polylineLength, roughenLoop, simplifyPolyline, strokeSpill } from '../../src/model/mixed-media';
+import { FILL_EFFECTS, effectDepth, fillSpill, halftoneThreshold, lassoPaperItem, offsetPolyline, pointAtDistance, polylineLength, roughenLoop, simplifyPolyline, strokeSpill } from '../../src/model/mixed-media';
 
 describe('tape: simplifyPolyline', () => {
   test('a wobbly near-straight stroke becomes one strip', () => {
@@ -82,5 +82,23 @@ describe('more mixed media', () => {
     const base = { kind: 'fill' as const, id: 'f', transform: [1, 0, 0, 1, 0, 0] as [number, number, number, number, number, number], color: '#000', opacity: 1, mask: 'm', x: 0, y: 0, w: 10, h: 10, boil: { type: 'none' as const, strength: 0 } };
     expect(fillSpill({ ...base, effect: 'cut', depth: 8 })).toBe(25);
     expect(fillSpill({ ...base, effect: 'scribble', depth: 8 })).toBe(1);
+  });
+});
+
+describe('lasso torn paper', () => {
+  test('a torn lasso look makes a closed torn stroke with the brush settings', () => {
+    const it = lassoPaperItem({ id: 'x', look: 'torntwo', loop: [0, 0, 50, 0, 50, 50], color: '#112233', color2: '#ffeeaa', seed: 9,
+      settings: { size: 30, opacity: 0.9, boil: { type: 'wiggle', strength: 70 }, merge: true, inside: { fill: 'kraft', opacity: 0.5, blend: 'multiply' } } });
+    expect(it).toMatchObject({ kind: 'stroke', brush: 'torn2', closed: true, size: 30, opacity: 0.9, color: '#112233', color2: '#ffeeaa', merge: true, seed: 9 });
+    expect(it.inside).toEqual({ fill: 'kraft', opacity: 0.5, blend: 'multiply' });
+    expect(it.points).toEqual([0, 0, 50, 0, 50, 50]);
+  });
+  test('the outline look has no inside, and Merge off leaves merge out', () => {
+    const it = lassoPaperItem({ id: 'x', look: 'tornline', loop: [0, 0, 5, 5, 9, 0], color: '#000000', color2: '#ffffff', seed: 1,
+      settings: { size: 20, opacity: 1, boil: { type: 'boil', strength: 30 }, merge: false } });
+    expect(it.brush).toBe('torn');
+    expect(it.inside).toBeUndefined();
+    expect(it.color2).toBeUndefined();
+    expect('merge' in it).toBe(false);
   });
 });

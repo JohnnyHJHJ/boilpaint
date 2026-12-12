@@ -1,7 +1,7 @@
 import { COLOR_SETS, COLOR_SET_KEY, colorSetIndex } from '../model/color-sets';
 import { colorWheel } from './color-wheel';
 import type { Popover } from './popover';
-import { el, safeStorage } from './tools';
+import { el, safeStorage, SECOND_COLOR_EVENT } from './tools';
 
 export const COLORS_KEY = 'boilpaint.colors.v1';
 const RECENT_MAX = 8;
@@ -49,6 +49,7 @@ export const isHex = (s: string) => /^#?[0-9a-f]{6}$/i.test(s.trim());
 const norm = (s: string) => (s.startsWith('#') ? s : '#' + s).toLowerCase();
 
 /** Push a color to the front of a most-recent list, without duplicates, capped. */
+
 export function pushRecent(list: string[], color: string, max = RECENT_MAX): string[] {
   const c = norm(color);
   return [c, ...list.filter((x) => x !== c)].slice(0, max);
@@ -171,7 +172,8 @@ export function buildPalette(popover: Popover, onColor: (c: string) => void, pic
   }
 
   function setColor(c: string, fromPicker = false): void {
-    if (editing === 'main') current = norm(c); else second = norm(c);
+    const secondChanged = () => { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SECOND_COLOR_EVENT, { detail: second })); };
+    if (editing === 'main') current = norm(c); else { second = norm(c); secondChanged(); }
     markCurrent();
     persist();
     onColor(current);
@@ -194,7 +196,7 @@ export function buildPalette(popover: Popover, onColor: (c: string) => void, pic
     color2: () => second,
     editing: () => editing,
     setEditing(e) { editing = e; markCurrent(); onColor(current); },
-    swap() { [current, second] = [second, current]; markCurrent(); persist(); onColor(current); },
+    swap() { [current, second] = [second, current]; window.dispatchEvent(new CustomEvent(SECOND_COLOR_EVENT, { detail: second })); markCurrent(); persist(); onColor(current); },
     editColor: edited,
     recent: () => recent,
     setColor: (c) => setColor(c),

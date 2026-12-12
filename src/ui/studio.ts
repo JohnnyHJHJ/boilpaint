@@ -1,12 +1,13 @@
-import { FILL_EFFECTS, LASSO_LABELS, LASSO_NOTES, type LassoLook } from '../model/mixed-media';
+import { LASSO_LOOKS, LASSO_NOTES, type LassoLook } from '../model/mixed-media';
 import type { BrushId } from '../model/types';
 import { colorWheel } from './color-wheel';
 import { ICONS } from './icons';
+import type { SavedBrush } from './saved-brushes';
 import { buildLayersPanel, type LayersCtx } from './layers-panel';
 import { colorPair, colorSetView } from './palette-panel';
 import type { CurveHost } from './pressure-ui';
 import {
-  BRUSH_GROUP_LABELS, BRUSH_LABELS, SHAPE_LABELS, brushPanel, brushTile, brushesIn, groupOf, type BrushGroup, el, iconButton, isBrush, safeStorage, toolLabel,
+  BRUSH_GROUP_LABELS, BRUSH_LABELS, lassoTile, rememberedBrush, settingsKeyFor, SHAPE_LABELS, brushPanel, brushTile, brushesIn, groupOf, type BrushGroup, el, iconButton, isBrush, safeStorage,
   type AllSettings, type SettingsKey, type ShapeKind, type ToolId,
 } from './tools';
 
@@ -43,6 +44,14 @@ export interface StudioHost {
   layers: LayersCtx;
   /** The sidebars changed size or folded: the canvas may refit. */
   layoutChanged(): void;
+  savedBrushes(): readonly SavedBrush[];
+  /** The saved brush in use, if any. */
+  activeSaved(): string | null;
+  useSaved(id: string): void;
+  /** Saves the settings in use as a new brush with its own button. */
+  saveBrush(): void;
+  removeSaved(id: string): void;
+  renameSaved(id: string, name: string): void;
 }
 
 export interface Studio {
@@ -62,8 +71,8 @@ export interface Studio {
 export const STUDIO_KEY = 'boilpaint.studio.v1';
 const MIN_W = 200, MAX_W = 440;
 
-interface Saved { left: number; right: number; leftFolded: boolean; rightFolded: boolean; closed: string[] }
-const DEFAULTS: Saved = { left: 290, right: 260, leftFolded: false, rightFolded: false, closed: [] };
+interface Saved { left: number; right: number; leftFolded: boolean; rightFolded: boolean; closed: string[]; drawing: BrushId; mixed: BrushId }
+const DEFAULTS: Saved = { left: 290, right: 260, leftFolded: false, rightFolded: false, closed: [], drawing: 'pen', mixed: 'halftone' };
 
 function load(): Saved {
   try {
@@ -74,14 +83,16 @@ function load(): Saved {
       left: w(s.left, DEFAULTS.left), right: w(s.right, DEFAULTS.right),
       leftFolded: s.leftFolded === true, rightFolded: s.rightFolded === true,
       closed: Array.isArray(s.closed) ? s.closed.filter((x): x is string => typeof x === 'string') : [],
+      drawing: rememberedBrush(s.drawing, 'drawing'), mixed: rememberedBrush(s.mixed, 'mixed'),
     };
   } catch {
     return { ...DEFAULTS };
   }
 }
 
-const TOOLS: Array<{ id: ToolId | 'brush'; label: string }> = [
-  { id: 'brush', label: 'Brushes' }, { id: 'eraser', label: 'Eraser' }, { id: 'fill', label: 'Fill' },
+type Slot = ToolId | BrushGroup;
+const TOOLS: Array<{ id: Slot; label: string }> = [
+  { id: 'drawing', label: 'Drawing brushes' }, { id: 'mixed', label: 'Mixed media' }, { id: 'eraser', label: 'Eraser' }, { id: 'fill', label: 'Fill' },
   { id: 'lasso', label: 'Lasso' }, { id: 'eyedropper', label: 'Eyedropper' }, { id: 'shape', label: 'Shapes' },
   { id: 'select', label: 'Select' },
 ];
@@ -170,12 +181,32 @@ export function buildStudio(host: StudioHost): Studio {
   const L = sidebar('left', 'Tools');
   const toolCol = el('div', 'bp-side-tools');
   const toolBtns = new Map<string, HTMLButtonElement>();
+  const isGroup = (id: Slot): id is BrushGroup => id === 'drawing' || id === 'mixed';
   for (const t of TOOLS) {
-    const b = iconButton(t.id === 'brush' ? host.lastBrush() : t.id, t.label, 'bp-stool');
+    const b = iconButton(isGroup(t.id) ? saved[t.id] : t.id, t.label, 'bp-stool');
     b.dataset.tool = t.id;
-    b.addEventListener('click', () => host.setTool(t.id === 'brush' ? host.lastBrush() : t.id));
+    b.addEventListener('click', () => host.setTool(isGroup(t.id) ? saved[t.id] : t.id));
     toolBtns.set(t.id, b);
     toolCol.appendChild(b);
+  }
+  // saved brushes: one button each, under the tools
+  const savedCol = el('div', 'bp-saved-col');
+  toolCol.appendChild(savedCol);
+  let savedKey = '';
+  function renderSaved(): void {
+    const list = host.savedBrushes(), on = host.activeSaved();
+    const key = list.map((b) => `${b.id}:${b.brush}:${b.name}`).join('|') + '#' + on + isBrush(host.tool());
+    if (key === savedKey) return;
+    savedKey = key;
+    savedCol.replaceChildren();
+    if (list.length) savedCol.appendChild(el('div', 'bp-saved-gap'));
+    for (const sb of list) {
+      const b = iconButton(sb.brush, sb.name, 'bp-stool bp-saved');
+      b.appendChild(el('span', 'bp-saved-tag', sb.name.replace(/^.*?(\d+)$/, '$1').slice(0, 3) || sb.name.slice(0, 2)));
+      b.classList.toggle('active', sb.id === on && isBrush(host.tool()));
+      b.addEventListener('click', () => host.useSaved(sb.id));
+      savedCol.appendChild(b);
+    }
   }
   const panels = el('div', 'bp-side-panels');
   const listBox = el('div', 'bp-sub-list');
@@ -192,12 +223,7 @@ export function buildStudio(host: StudioHost): Studio {
   L.body.appendChild(leftInner);
 
   /** Which brush the settings belong to: the eraser, the brush in use, or the brush that fills and shapes borrow. */
-  const settingsKey = (): SettingsKey | null => {
-    const t = host.tool();
-    if (t === 'eraser') return 'eraser';
-    if (isBrush(t) || t === 'shape' || t === 'fill' || t === 'lasso') return host.lastBrush();
-    return null;
-  };
+  const settingsKey = (): SettingsKey | null => settingsKeyFor(host.tool(), host.lastBrush(), host.lassoLook());
 
   // A slider in the settings may be mid-drag: never rebuild under the pen.
   let interacting = false;
@@ -214,7 +240,7 @@ export function buildStudio(host: StudioHost): Studio {
     const t = host.tool(), b = host.lastBrush();
     if (groupFor !== b) { groupFor = b; viewGroup = null; } // a new brush shows its own group
     const group = viewGroup ?? groupOf(b);
-    const key = `${t}|${b}|${host.shapeKind()}|${host.color()}|${group}|${host.lassoLook()}`;
+    const key = `${t}|${b}|${host.shapeKind()}|${host.color()}|${host.color2()}|${group}|${host.lassoLook()}`;
     if (key === listKey) return;
     listKey = key;
     listBox.replaceChildren();
@@ -240,8 +266,9 @@ export function buildStudio(host: StudioHost): Studio {
       for (const br of brushesIn(group)) listBox.appendChild(brushRow(br, keepTool));
     };
     if (isBrush(t)) {
-      listTitle.textContent = 'Brushes';
-      brushList(false);
+      // each group has its own button in the tool column, so no tabs here
+      listTitle.textContent = BRUSH_GROUP_LABELS[groupOf(t)];
+      for (const br of brushesIn(groupOf(t))) listBox.appendChild(brushRow(br, false));
     } else if (t === 'eraser') {
       listTitle.textContent = 'Eraser';
       note('Rubs out ink on the layer you are on. The pen’s side button erases with any tool.');
@@ -258,22 +285,19 @@ export function buildStudio(host: StudioHost): Studio {
       listBox.appendChild(kinds);
       listBox.appendChild(el('div', 'bp-row-label bp-sub-label', 'Drawn with'));
       brushList(true);
-    } else if (t === 'fill' || t === 'lasso') {
-      listTitle.textContent = toolLabel(t);
-      if (t === 'lasso') {
-        const kinds = el('div', 'bp-sub-kinds');
-        for (const k of FILL_EFFECTS) {
-          const c = el('button', 'bp-chip', LASSO_LABELS[k]);
-          c.type = 'button';
-          c.classList.toggle('on', k === host.lassoLook());
-          c.addEventListener('click', () => host.setLassoLook(k));
-          kinds.appendChild(c);
-        }
-        listBox.appendChild(kinds);
+    } else if (t === 'fill') {
+      listTitle.textContent = 'Fill';
+      note('Tap an area to fill it with the color.');
+    } else if (t === 'lasso') {
+      listTitle.textContent = 'Lasso';
+      for (const k of LASSO_LOOKS) {
+        const row = lassoTile(k, host.settings, host.color(), host.color2(), 120, 34);
+        row.classList.add('bp-subrow');
+        row.classList.toggle('on', k === host.lassoLook());
+        row.addEventListener('click', () => host.setLassoLook(k));
+        listBox.appendChild(row);
       }
-      note(t === 'fill' ? 'Tap an area to fill it with the color.' : `${LASSO_NOTES[host.lassoLook()]}.`);
-      listBox.appendChild(el('div', 'bp-row-label bp-sub-label', 'Boils like'));
-      brushList(true);
+      note(`${LASSO_NOTES[host.lassoLook()]}.`);
     } else if (t === 'eyedropper') {
       listTitle.textContent = 'Eyedropper';
       note('Tap the canvas to take its color. With any brush you can also hold the pen still for a moment.');
@@ -287,7 +311,7 @@ export function buildStudio(host: StudioHost): Studio {
     const key = settingsKey();
     if (interacting) { pendingProp = true; return; }
     pendingProp = false;
-    const k = `${key}|${host.color()}|${host.color2()}`;
+    const k = `${key}|${host.color()}|${host.color2()}|${host.activeSaved()}|${host.savedBrushes().map((b) => b.name).join('|')}`;
     const size = key ? host.settings[key].size : -1;
     if (k === propKey && size === propSize) return;
     const keepOpen = !!propBox.querySelector('details.bp-press[open]') || !propBox.querySelector('details.bp-press');
@@ -297,7 +321,8 @@ export function buildStudio(host: StudioHost): Studio {
       propBox.replaceChildren(el('p', 'bp-note', 'This tool has no settings.'));
       return;
     }
-    propTitle.textContent = key === 'eraser' ? 'Eraser settings' : `${BRUSH_LABELS[key]} settings`;
+    const sb = host.savedBrushes().find((b) => b.id === host.activeSaved());
+    propTitle.textContent = sb ? `${sb.name} settings` : key === 'eraser' ? 'Eraser settings' : key === 'fill' ? 'Fill & lasso settings' : `${BRUSH_LABELS[key]} settings`;
     const panel = brushPanel(key, host.settings[key], host.color(), () => {
       propSize = host.settings[key].size;
       host.settingsChanged();
@@ -307,14 +332,39 @@ export function buildStudio(host: StudioHost): Studio {
     panel.querySelector('.bp-panel-title')?.remove();
     const press = panel.querySelector('details.bp-press') as HTMLDetailsElement | null;
     if (press && keepOpen) press.open = true; // in the sidebar there is room: pressure starts open
+    if (sb) {
+      // a saved brush: its name, and a way to take it off the sidebar
+      const row = el('div', 'bp-saved-row');
+      const name = el('input', 'bp-saved-name');
+      name.value = sb.name; name.maxLength = 40; name.setAttribute('aria-label', 'Brush name');
+      name.addEventListener('change', () => host.renameSaved(sb.id, name.value));
+      const del = el('button', 'bp-chip bp-saved-del', 'Remove');
+      del.type = 'button';
+      del.title = `Take ${sb.name} off the sidebar`;
+      del.addEventListener('click', () => host.removeSaved(sb.id));
+      row.append(name, del);
+      panel.prepend(row);
+    } else if (key !== 'eraser' && key !== 'fill') {
+      const save = el('button', 'bp-chip bp-save-brush', '+ Save as new brush');
+      save.type = 'button';
+      save.title = 'Keep these settings as a brush of its own in the tool column';
+      save.addEventListener('click', () => host.saveBrush());
+      panel.appendChild(save);
+    }
     propBox.replaceChildren(panel);
   }
 
   function refreshTool(): void {
-    const t = host.tool();
-    const brushBtn = toolBtns.get('brush')!;
-    if (brushBtn.dataset.icon !== host.lastBrush()) { brushBtn.innerHTML = ICONS[host.lastBrush()]; brushBtn.dataset.icon = host.lastBrush(); }
-    for (const [id, b] of toolBtns) b.classList.toggle('active', id === 'brush' ? isBrush(t) : id === t);
+    const t = host.tool(), lb = host.lastBrush();
+    const g = groupOf(lb);
+    if (saved[g] !== lb) { saved[g] = lb; persist(); }
+    for (const grp of ['drawing', 'mixed'] as BrushGroup[]) {
+      const btn = toolBtns.get(grp)!;
+      if (btn.dataset.icon !== saved[grp]) { btn.innerHTML = ICONS[saved[grp]]; btn.dataset.icon = saved[grp]; }
+    }
+    const savedOn = host.activeSaved() !== null && isBrush(t);
+    for (const [id, b] of toolBtns) b.classList.toggle('active', isGroup(id as Slot) ? isBrush(t) && groupOf(t) === id && !savedOn : id === t);
+    renderSaved();
     renderList();
     renderProp();
   }
