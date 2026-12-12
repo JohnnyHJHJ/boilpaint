@@ -1,4 +1,4 @@
-import { expandStickers } from './sticker';
+import { expandStickers, stickerLoops } from './sticker';
 import { loopVideoFrames } from './timing';
 import { VIDEO_FPS, type Anim, type AnimFps, type DrawingLayer, type FrameTag, type Item, type Layer, type Project, type VideoLayer } from './types';
 
@@ -40,8 +40,17 @@ const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
 export function exportLoopFrames(p: Project): number {
   const a = animOf(p);
   const anim = a.count * animHold(a);
-  return a.count > 1 && anim > loopVideoFrames(p.timing) ? anim : projectLoopFrames(p);
+  let n = a.count > 1 && anim > loopVideoFrames(p.timing) ? anim : projectLoopFrames(p);
+  // Animated stickers loop on their own: cover whole loops of each, unless that runs past STICKER_LOOP_CAP.
+  for (const s of stickerLoops(p)) {
+    const both = (n / gcd(n, s)) * s;
+    if (both <= STICKER_LOOP_CAP) n = both;
+    else n = Math.max(n, s);
+  }
+  return n;
 }
+/** Longest export loop (video frames) made to fit animated stickers: 30 s. */
+export const STICKER_LOOP_CAP = 24 * 30;
 
 /** True when exports repeat passes of the animation rather than whole boil loops. */
 export const exportsByPass = (p: Project): boolean => exportLoopFrames(p) !== projectLoopFrames(p);

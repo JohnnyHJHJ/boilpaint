@@ -70,3 +70,15 @@ export function expandStickers(p: Project, t: number): Project {
   if (!p.layers.some((l) => l.kind === 'sticker')) return p;
   return { ...p, layers: p.layers.flatMap((l) => (l.kind === 'sticker' ? partsAt(l)[stickerFrame(l, t)] : [l])) };
 }
+
+/** Which frame each animated sticker shows `t` seconds in ('' when none animates). Pure. */
+export function stickerKeyAt(p: Project, t: number): string {
+  let k = '';
+  for (const l of p.layers) if (l.kind === 'sticker' && l.count > 1) k += `${stickerFrame(l, t)},`;
+  return k;
+}
+
+/** One loop of each animated sticker, in 24 fps video frames. Pure. */
+export function stickerLoops(p: Project): number[] {
+  return p.layers.flatMap((l) => (l.kind === 'sticker' && l.count > 1 ? [Math.max(1, Math.round((l.count * 24) / l.fps))] : []));
+}
