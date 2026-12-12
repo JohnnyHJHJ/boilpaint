@@ -176,7 +176,8 @@ export function buildTimeline(host: TimelineHost): Timeline {
     cells.forEach((c, i) => {
       c.classList.toggle('on', i === cur);
       const tag = host.tag(i);
-      (c.children[1] as HTMLElement).style.background = tag ? TAG_COLORS[tag] : '';
+      if (tag) c.style.setProperty('--bp-tag', TAG_COLORS[tag]);
+      else c.style.removeProperty('--bp-tag');
       c.classList.toggle('tagged', !!tag);
     });
     if (scrub === null) scrollTo(cur); // while scrubbing the row stays put, or the frame under the finger would run off
