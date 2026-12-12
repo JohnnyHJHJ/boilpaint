@@ -1,4 +1,6 @@
-import type { BoilSetting, BoilType, BrushId } from '../model/types';
+import type { BoilSetting, BoilType, BrushId, Inside, InsideBlend } from '../model/types';
+import { PAPER_LABELS, PAPER_TYPES, paperTile } from '../render/paper';
+import { DEFAULT_INSIDE, INSIDE_BLENDS, validInside } from '../model/merge';
 import { BOIL_LABELS, BOIL_TYPES, MAX_STRENGTH } from '../render/shaders';
 import type { StrokeItem } from '../model/types';
 import { drawItem, type AssetCache } from '../render/brushes';
@@ -10,14 +12,15 @@ import { contrast, cssVar } from './theme';
 export type ToolId = BrushId | 'eraser' | 'fill' | 'lasso' | 'eyedropper' | 'shape' | 'select';
 export type ShapeKind = 'line' | 'rect' | 'ellipse';
 /** pSize / pOpacity: how much pen pressure changes the size / opacity, 0 (off) to 100. */
-export interface BrushSettings { size: number; opacity: number; boil: BoilSetting; pSize: number; pOpacity: number }
+/** `merge`: new strokes join overlapping ones of the same look. `inside`: torn two-tone only. */
+export interface BrushSettings { size: number; opacity: number; boil: BoilSetting; pSize: number; pOpacity: number; merge: boolean; inside?: Inside }
 export type SettingsKey = BrushId | 'eraser';
 export type AllSettings = Record<SettingsKey, BrushSettings>;
 
 /** Everyday drawing brushes, then the paper, print, paint and found-object ones. */
 export const DRAWING_BRUSHES: BrushId[] = ['pencil', 'pen', 'marker', 'crayon', 'spray', 'pixel'];
 export const MIXED_BRUSHES: BrushId[] = [
-  'halftone', 'riso', 'photocopy', 'linocut', 'gouache', 'watercolor', 'charcoal', 'glitter', 'tape', 'fold', 'stitch', 'staple', 'coffee',
+  'halftone', 'riso', 'photocopy', 'linocut', 'gouache', 'watercolor', 'charcoal', 'glitter', 'tape', 'fold', 'stitch', 'staple', 'coffee', 'torn', 'torn2',
 ];
 export const BRUSHES: BrushId[] = [...DRAWING_BRUSHES, ...MIXED_BRUSHES];
 export type BrushGroup = 'drawing' | 'mixed';
@@ -25,7 +28,7 @@ export const BRUSH_GROUP_LABELS: Record<BrushGroup, string> = { drawing: 'Drawin
 export const groupOf = (b: BrushId): BrushGroup => (DRAWING_BRUSHES.includes(b) ? 'drawing' : 'mixed');
 export const brushesIn = (g: BrushGroup): BrushId[] => (g === 'drawing' ? DRAWING_BRUSHES : MIXED_BRUSHES);
 /** Brushes that place one thing (pen pressure would do nothing). */
-export const NO_PRESSURE_BRUSHES: BrushId[] = ['tape', 'stitch', 'staple', 'coffee', 'fold', 'gouache'];
+export const NO_PRESSURE_BRUSHES: BrushId[] = ['tape', 'stitch', 'staple', 'coffee', 'fold', 'gouache', 'torn', 'torn2'];
 /** What the rail shows: one slot for all brushes (it wears the current brush), then the other tools. */
 export type RailSlot = 'brush' | 'eraser' | 'fill' | 'lasso' | 'eyedropper' | 'shape';
 export const RAIL_SLOTS: RailSlot[] = ['brush', 'eraser', 'fill', 'lasso', 'eyedropper', 'shape'];
@@ -39,30 +42,35 @@ const LABELS: Record<ToolId, string> = {
   pencil: 'Pencil', pen: 'Pen', marker: 'Marker', crayon: 'Crayon', spray: 'Spray', pixel: 'Pixel', halftone: 'Halftone', tape: 'Tape',
   fold: 'Fold line', riso: 'Risograph', linocut: 'Linocut', photocopy: 'Photocopy', gouache: 'Gouache', watercolor: 'Watercolor',
   charcoal: 'Charcoal', glitter: 'Glitter', stitch: 'Stitch', staple: 'Staple', coffee: 'Coffee ring',
+  torn: 'Torn outline', torn2: 'Torn two-tone',
   eraser: 'Eraser', fill: 'Fill', lasso: 'Lasso', eyedropper: 'Eyedropper', shape: 'Shapes', select: 'Select',
 };
 
+export { DEFAULT_INSIDE, INSIDE_BLENDS, validInside };
+
 export const DEFAULT_SETTINGS: AllSettings = {
-  pencil: { size: 4, opacity: 1, boil: { type: 'boil', strength: 50 }, pSize: 60, pOpacity: 40 },
-  pen: { size: 6, opacity: 1, boil: { type: 'boil', strength: 50 }, pSize: 60, pOpacity: 0 },
-  marker: { size: 24, opacity: 0.6, boil: { type: 'boil', strength: 30 }, pSize: 0, pOpacity: 0 },
-  crayon: { size: 16, opacity: 1, boil: { type: 'boil', strength: 50 }, pSize: 40, pOpacity: 30 },
-  spray: { size: 40, opacity: 1, boil: { type: 'sparkle', strength: 50 }, pSize: 0, pOpacity: 0 },
-  pixel: { size: 8, opacity: 1, boil: { type: 'boil', strength: 40 }, pSize: 0, pOpacity: 0 },
-  halftone: { size: 40, opacity: 1, boil: { type: 'boil', strength: 30 }, pSize: 50, pOpacity: 0 },
-  tape: { size: 36, opacity: 0.8, boil: { type: 'shake', strength: 30 }, pSize: 0, pOpacity: 0 },
-  fold: { size: 16, opacity: 1, boil: { type: 'boil', strength: 20 }, pSize: 0, pOpacity: 0 },
-  riso: { size: 30, opacity: 1, boil: { type: 'boil', strength: 40 }, pSize: 50, pOpacity: 0 },
-  linocut: { size: 28, opacity: 1, boil: { type: 'boil', strength: 40 }, pSize: 50, pOpacity: 0 },
-  photocopy: { size: 14, opacity: 1, boil: { type: 'scratch', strength: 50 }, pSize: 50, pOpacity: 0 },
-  gouache: { size: 32, opacity: 1, boil: { type: 'boil', strength: 30 }, pSize: 0, pOpacity: 0 },
-  watercolor: { size: 40, opacity: 0.8, boil: { type: 'boil', strength: 30 }, pSize: 40, pOpacity: 30 },
-  charcoal: { size: 18, opacity: 1, boil: { type: 'chalk', strength: 50 }, pSize: 40, pOpacity: 40 },
-  glitter: { size: 30, opacity: 1, boil: { type: 'sparkle', strength: 60 }, pSize: 30, pOpacity: 0 },
-  stitch: { size: 8, opacity: 1, boil: { type: 'wiggle', strength: 30 }, pSize: 0, pOpacity: 0 },
-  staple: { size: 30, opacity: 1, boil: { type: 'shake', strength: 20 }, pSize: 0, pOpacity: 0 },
-  coffee: { size: 120, opacity: 1, boil: { type: 'boil', strength: 20 }, pSize: 0, pOpacity: 0 },
-  eraser: { size: 30, opacity: 1, boil: { type: 'none', strength: 0 }, pSize: 0, pOpacity: 0 },
+  pencil: { size: 4, opacity: 1, boil: { type: 'boil', strength: 50 }, pSize: 60, pOpacity: 40, merge: false },
+  pen: { size: 6, opacity: 1, boil: { type: 'boil', strength: 50 }, pSize: 60, pOpacity: 0, merge: false },
+  marker: { size: 24, opacity: 0.6, boil: { type: 'boil', strength: 30 }, pSize: 0, pOpacity: 0, merge: false },
+  crayon: { size: 16, opacity: 1, boil: { type: 'boil', strength: 50 }, pSize: 40, pOpacity: 30, merge: false },
+  spray: { size: 40, opacity: 1, boil: { type: 'sparkle', strength: 50 }, pSize: 0, pOpacity: 0, merge: false },
+  pixel: { size: 8, opacity: 1, boil: { type: 'boil', strength: 40 }, pSize: 0, pOpacity: 0, merge: false },
+  halftone: { size: 40, opacity: 1, boil: { type: 'boil', strength: 30 }, pSize: 50, pOpacity: 0, merge: false },
+  tape: { size: 36, opacity: 0.8, boil: { type: 'shake', strength: 30 }, pSize: 0, pOpacity: 0, merge: false },
+  fold: { size: 16, opacity: 1, boil: { type: 'boil', strength: 20 }, pSize: 0, pOpacity: 0, merge: false },
+  riso: { size: 30, opacity: 1, boil: { type: 'boil', strength: 40 }, pSize: 50, pOpacity: 0, merge: false },
+  linocut: { size: 28, opacity: 1, boil: { type: 'boil', strength: 40 }, pSize: 50, pOpacity: 0, merge: false },
+  photocopy: { size: 14, opacity: 1, boil: { type: 'scratch', strength: 50 }, pSize: 50, pOpacity: 0, merge: false },
+  gouache: { size: 32, opacity: 1, boil: { type: 'boil', strength: 30 }, pSize: 0, pOpacity: 0, merge: false },
+  watercolor: { size: 40, opacity: 0.8, boil: { type: 'boil', strength: 30 }, pSize: 40, pOpacity: 30, merge: false },
+  charcoal: { size: 18, opacity: 1, boil: { type: 'chalk', strength: 50 }, pSize: 40, pOpacity: 40, merge: false },
+  glitter: { size: 30, opacity: 1, boil: { type: 'sparkle', strength: 60 }, pSize: 30, pOpacity: 0, merge: false },
+  stitch: { size: 8, opacity: 1, boil: { type: 'wiggle', strength: 30 }, pSize: 0, pOpacity: 0, merge: false },
+  staple: { size: 30, opacity: 1, boil: { type: 'shake', strength: 20 }, pSize: 0, pOpacity: 0, merge: false },
+  coffee: { size: 120, opacity: 1, boil: { type: 'boil', strength: 20 }, pSize: 0, pOpacity: 0, merge: false },
+  torn: { size: 40, opacity: 1, boil: { type: 'boil', strength: 30 }, pSize: 0, pOpacity: 0, merge: false },
+  torn2: { size: 40, opacity: 1, boil: { type: 'boil', strength: 30 }, pSize: 0, pOpacity: 0, merge: false, inside: { ...DEFAULT_INSIDE } },
+  eraser: { size: 30, opacity: 1, boil: { type: 'none', strength: 0 }, pSize: 0, pOpacity: 0, merge: false },
 };
 
 export const isBrush = (t: ToolId): t is BrushId => (BRUSHES as string[]).includes(t);
@@ -99,7 +107,9 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null = safeStor
       boil: validBoil(s.boil, d.boil),
       pSize: typeof s.pSize === 'number' ? clamp(Math.round(s.pSize), 0, 100) : d.pSize,
       pOpacity: typeof s.pOpacity === 'number' ? clamp(Math.round(s.pOpacity), 0, 100) : d.pOpacity,
+      merge: s.merge === true,
     };
+    if (d.inside) out[key].inside = s.inside ? validInside(s.inside) : { ...d.inside };
   }
   return out;
 }
@@ -194,7 +204,7 @@ export function chips<T extends string>(options: T[], labels: Record<T, string>,
 const NO_ASSETS: AssetCache = { get: () => undefined };
 
 /** A small still (unboiled) sample squiggle of the brush, drawn with the real brush code (W×H CSS px). */
-export function preview(brush: BrushId | 'eraser', s: BrushSettings, color: string, curve?: () => PressureCurve, W = 232, H = 56): HTMLCanvasElement {
+export function preview(brush: BrushId | 'eraser', s: BrushSettings, color: string, curve?: () => PressureCurve, W = 232, H = 56, color2?: string): HTMLCanvasElement {
   const dpr = window.devicePixelRatio || 1;
   const c = el('canvas', 'bp-preview');
   c.width = Math.round(W * dpr); c.height = Math.round(H * dpr);
@@ -208,6 +218,7 @@ export function preview(brush: BrushId | 'eraser', s: BrushSettings, color: stri
       id: 'preview', kind: 'stroke', brush: brush === 'eraser' ? 'pen' : brush, color: brush === 'eraser' ? '#c9ccd6' : color,
       size, opacity: s.opacity, points: pts, boil: s.boil, seed: 7, transform: [dpr, 0, 0, dpr, 0, 0],
     };
+    if (brush === 'torn2') { item.inside = s.inside; if (color2) item.color2 = color2; }
     if (curve && brush !== 'eraser') {
       // a light-heavy-light press along the sample, so pressure settings show
       const press = Array.from({ length: pts.length / 2 }, (_, i) => 0.08 + 0.92 * Math.sin((i / (pts.length / 2 - 1)) * Math.PI));
@@ -248,11 +259,11 @@ export function brushTile(b: BrushId, s: BrushSettings, color: string,
 }
 
 /** Settings popover body for a brush (size, opacity, boil type, strength) or the eraser (size only). */
-export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: string, onChange: () => void, pressure?: CurveHost): HTMLElement {
+export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: string, onChange: () => void, pressure?: CurveHost, color2 = '#ffffff'): HTMLElement {
   const root = el('div', 'bp-panel');
   const head = el('div', 'bp-panel-title', LABELS[brush]);
   root.appendChild(head);
-  const pv = preview(brush, s, sampleColor(color, cssVar('--bp-panel', '#ffffff'), cssVar('--bp-ink', '#3c2e5c')), pressure?.curve) as HTMLCanvasElement & { redraw(): void };
+  const pv = preview(brush, s, sampleColor(color, cssVar('--bp-panel', '#ffffff'), cssVar('--bp-ink', '#3c2e5c')), pressure?.curve, undefined, undefined, color2) as HTMLCanvasElement & { redraw(): void };
   root.appendChild(pv);
   const changed = () => { pv.redraw(); onChange(); };
 
@@ -268,6 +279,8 @@ export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: s
   const op = slider('Opacity', 1, 100, Math.round(s.opacity * 100), (v) => { s.opacity = v / 100; op.out.textContent = v + '%'; changed(); });
   op.out.textContent = Math.round(s.opacity * 100) + '%';
   root.appendChild(op.row);
+  root.appendChild(mergeSwitch(s, changed));
+  if (brush === 'torn2') root.appendChild(insideSection(s, color2, changed));
 
   root.appendChild(el('div', 'bp-row-label bp-sub', 'Boil'));
   root.appendChild(chips(BOIL_TYPES, BOIL_LABELS, s.boil.type, (t) => {
@@ -281,6 +294,61 @@ export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: s
   root.appendChild(strength.row);
   if (pressure && !NO_PRESSURE_BRUSHES.includes(brush)) root.appendChild(pressureSection(brush, s, pressure, changed));
   return root;
+}
+
+/** Merge: new strokes join overlapping ones of the same look (one shape, no darker overlaps, one torn outline). */
+function mergeSwitch(s: BrushSettings, changed: () => void): HTMLElement {
+  const row = el('label', 'bp-row bp-switch');
+  row.title = 'Overlapping strokes of this brush and color become one shape';
+  row.appendChild(el('span', 'bp-row-label', 'Merge'));
+  const pic = el('span', 'bp-merge-pic');
+  pic.innerHTML = '<svg viewBox="0 0 34 16" aria-hidden="true"><circle cx="10" cy="8" r="6.5"/><circle cx="20" cy="8" r="6.5"/></svg>';
+  const box = el('input', 'bp-toggle');
+  box.type = 'checkbox';
+  box.checked = s.merge;
+  const show = () => pic.classList.toggle('on', s.merge);
+  box.addEventListener('change', () => { s.merge = box.checked; show(); changed(); });
+  show();
+  row.append(pic, box);
+  return row;
+}
+
+const BLEND_LABELS: Record<InsideBlend, string> = { normal: 'Normal', multiply: 'Multiply', screen: 'Screen', add: 'Add', overlay: 'Overlay' };
+
+/** A torn two-tone piece's middle: second color or a paper tinted with it, how strong, and how it blends. */
+function insideSection(s: BrushSettings, color2: string, changed: () => void): HTMLElement {
+  const ins = (s.inside ??= { ...DEFAULT_INSIDE });
+  const sec = el('div', 'bp-inside');
+  sec.appendChild(el('div', 'bp-row-label bp-sub', 'Inside'));
+  const fills = el('div', 'bp-inside-fills');
+  const all: HTMLButtonElement[] = [];
+  for (const f of ['color', ...PAPER_TYPES] as Inside['fill'][]) {
+    const b = el('button', 'bp-inside-fill');
+    b.type = 'button';
+    b.title = f === 'color' ? 'Second color' : `${PAPER_LABELS[f]} paper in the second color`;
+    b.setAttribute('aria-label', b.title);
+    const c = el('canvas');
+    c.width = c.height = 56;
+    const g = c.getContext('2d')!;
+    g.fillStyle = color2;
+    g.fillRect(0, 0, 56, 56);
+    if (f !== 'color') {
+      g.globalCompositeOperation = 'multiply';
+      g.fillStyle = g.createPattern(paperTile(f), 'repeat')!;
+      g.fillRect(0, 0, 56, 56);
+    }
+    b.appendChild(c);
+    b.classList.toggle('on', ins.fill === f);
+    b.addEventListener('click', () => { ins.fill = f; all.forEach((x) => x.classList.toggle('on', x === b)); changed(); });
+    all.push(b);
+    fills.appendChild(b);
+  }
+  sec.appendChild(fills);
+  const op = slider('Opacity', 5, 100, Math.round(ins.opacity * 100), (v) => { ins.opacity = v / 100; op.out.textContent = v + '%'; changed(); });
+  op.out.textContent = Math.round(ins.opacity * 100) + '%';
+  sec.appendChild(op.row);
+  sec.appendChild(chips(INSIDE_BLENDS, BLEND_LABELS, ins.blend, (b) => { ins.blend = b; changed(); }));
+  return sec;
 }
 
 /** Pen pressure: how much it changes size and opacity (per brush), and the curve (shared). Folded until opened. */

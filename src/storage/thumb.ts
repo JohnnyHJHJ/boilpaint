@@ -2,7 +2,9 @@ import { expandStickers } from '../model/sticker';
 import { paperScale, paperTile } from '../render/paper';
 import { atFrame } from '../model/anim';
 import { isPicture, type Mat2D, type Project } from '../model/types';
-import { drawItem, type AssetCache } from '../render/brushes';
+import { mergeLayout } from '../model/merge';
+import { drawOp } from '../render/torn';
+import type { AssetCache } from '../render/brushes';
 
 export const THUMB_LONG_SIDE = 256;
 /** Idle thumbnails wait for this long without pen or touch activity... */
@@ -83,7 +85,7 @@ export function paintLayers(g: OffscreenCanvasRenderingContext2D, view: Project,
     const lg = layerCanvas.getContext('2d')!;
     lg.setTransform(1, 0, 0, 1, 0, 0);
     lg.clearRect(0, 0, w, h);
-    for (const it of l.items) drawItem(lg, { ...it, transform: scaled(it.transform, k) }, assets);
+    for (const op of mergeLayout(l.items.map((it) => ({ ...it, transform: scaled(it.transform, k) })))) drawOp(lg, op, assets);
     g.save();
     g.globalAlpha = l.opacity;
     g.drawImage(layerCanvas, 0, 0);

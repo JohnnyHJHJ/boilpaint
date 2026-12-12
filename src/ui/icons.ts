@@ -523,6 +523,8 @@ const MIXED_MEDIA_ICONS = {
   staple: line(`<path d="M5 15V9h14v6" fill="none" stroke-width="2.4"/><path d="M5 9h14" stroke="${STEEL}" stroke-width="1.2"/>`),
   // a brown coffee ring stain
   coffee: line(`<circle cx="12" cy="12" r="7.5" fill="#f3e3cc" stroke="#8a5a2b" stroke-width="2"/><path d="M6.5 9a7 7 0 0 1 6-4" stroke="#8a5a2b" stroke-width="1" opacity=".5"/><circle cx="20.5" cy="18" r="1" fill="#8a5a2b" stroke="none"/>`),
+  torn: line(`<path d="M5 6l3 1 2-1.5 3 1.2 2.5-1 3.5 1.3-.8 3 1 2.5-1 3 .7 3-3 .7-2.5-1-3 1.2-2-1-3 .8.6-3-1-2.5 1-3z" fill="none" stroke-width="2.6"/><path d="M8.5 9.5h7v5h-7z" stroke="none" fill="none"/>`),
+  torn2: line(`<path d="M5 6l3 1 2-1.5 3 1.2 2.5-1 3.5 1.3-.8 3 1 2.5-1 3 .7 3-3 .7-2.5-1-3 1.2-2-1-3 .8.6-3-1-2.5 1-3z" fill="#f3e3cc" stroke-width="2.6"/>`),
 };
 
 type IconKey = keyof typeof PIXEL_ICONS | keyof typeof MIXED_MEDIA_ICONS;

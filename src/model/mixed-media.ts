@@ -137,6 +137,7 @@ export function strokeSpill(brush: BrushId, size: number, pts: number[]): number
     case 'charcoal': return Math.ceil(size * 0.6);
     case 'fold': return Math.ceil(size * 0.5);
     case 'staple': return size;
+    case 'torn': case 'torn2': return Math.ceil(Math.min(size * 0.45, 60)) + 4; // shadow and torn fibres
     case 'coffee': {
       const n = pts.length / 2;
       if (n === 0) return 0;

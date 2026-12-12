@@ -37,6 +37,9 @@ export class LiveStroke {
 
   /** `look.points` is read live: the caller keeps appending to it. */
   constructor(private look: StrokeItem, private assets: AssetCache) {
+    // Torn paper is worked out over the whole shape at once (too slow for every pen move): while drawing it shows as
+    // a plain band in its color, and tears on pen-up. `points` stays the caller's array.
+    if (look.brush === 'torn' || look.brush === 'torn2') this.look = { ...look, brush: 'marker', opacity: look.opacity * 0.8 };
     this.prefix = new OffscreenCanvas(1, 1);
     this.pctx = this.prefix.getContext('2d')!;
   }

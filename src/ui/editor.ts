@@ -48,6 +48,7 @@ import { PAPER_LABELS, PAPER_TYPES, paperTile } from '../render/paper';
 import {
   BOIL_LABELS, BRUSHES, BRUSH_GROUP_LABELS, BRUSH_LABELS, MAX_SIZE, brushesIn, groupOf, type BrushGroup, SHAPE_LABELS, brushPanel, brushTile, buildRail, chips, el, iconButton, isBrush, loadSettings,
   safeStorage, saveSettings, sizeToSlider, sliderToSize, type BrushSettings, type RailSlot, type SettingsKey, type ShapeKind, type ToolId,
+  DEFAULT_INSIDE,
 } from './tools';
 
 export type { ToolId } from './tools';
@@ -923,7 +924,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const render = (b: BrushId) => {
       shown = b;
       for (const c of row.children) (c as HTMLElement).classList.toggle('on', (c as HTMLElement).dataset.brush === b);
-      const panel = brushPanel(b, settings[b], palette.color(), persistSettings, curveHost);
+      const panel = brushPanel(b, settings[b], palette.color(), persistSettings, curveHost, palette.color2());
       panel.classList.add('bp-nested');
       holder.replaceChildren(panel);
     };
@@ -976,7 +977,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     box.appendChild(el('div', 'bp-row-label bp-sub', 'Drawn with'));
     const holder = el('div');
     const renderBrush = () => {
-      const panel = brushPanel(lastBrush, settings[lastBrush], palette.color(), persistSettings, curveHost);
+      const panel = brushPanel(lastBrush, settings[lastBrush], palette.color(), persistSettings, curveHost, palette.color2());
       panel.classList.add('bp-nested');
       panel.querySelector('.bp-panel-title')?.remove();
       holder.replaceChildren(panel);
@@ -1083,6 +1084,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     setLassoLook: (k: LassoLook) => { lassoLook = k; setTool('lasso'); },
     settings, settingsChanged: () => { persistSettings(); overlayDirty = true; },
     color: () => palette.color(), setColor: (c: string) => palette.setColor(c), recent: () => palette.recent(),
+    editColor: () => palette.editColor(), color2: () => palette.color2(), editing: () => palette.editing(),
+    setEditing: (e: 'main' | 'second') => palette.setEditing(e), swapColors: () => palette.swap(),
     curve: curveHost, layers: layersCtx,
     layoutChanged: () => { if (fitted) setView(fit()); },
   });
@@ -1111,7 +1114,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
           if (popover.isFor(a)) { popover.close(); return; }
           const box = el('div', 'bp-panel bp-wheel-panel');
           box.appendChild(el('div', 'bp-panel-title', 'Any color'));
-          box.appendChild(colorWheel(palette.color(), (c) => palette.setColor(c)).root);
+          box.appendChild(colorWheel(palette.editColor(), (c) => palette.setColor(c)).root);
           popover.open(a, box, railSide());
         },
         openCurve: (a) => {
@@ -1446,6 +1449,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       const pr = pressOf(s, pressure);
       if (pr.w) item.w = pr.w;
       if (pr.a) item.a = pr.a;
+      if (s.merge) item.merge = true;
+      if (tool === 'torn2') { item.color2 = palette.color2(); item.inside = { ...(s.inside ?? DEFAULT_INSIDE) }; }
       live = { kind: 'stroke', predicted: [], item, preview: new LiveStroke(item, deps.assets) };
     } else if (tool === 'shape') {
       const s = settings[lastBrush];
@@ -1454,6 +1459,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
         item: {
           id: newId(), kind: 'shape', shape: shapeKind, brush: lastBrush, color: palette.color(), size: s.size, opacity: s.opacity,
           a: [r2(x), r2(y)], b: [r2(x), r2(y)], boil: { ...s.boil }, seed: randomSeed(), transform: IDENTITY,
+          ...(lastBrush === 'torn2' ? { color2: palette.color2(), inside: { ...(s.inside ?? DEFAULT_INSIDE) } } : {}),
         },
       };
     } else if (tool === 'fill') {
@@ -1701,7 +1707,11 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     }
     if (live && (live.kind === 'stroke' || live.kind === 'erase' || live.kind === 'shape')) {
       const t = viewMatrix(view);
-      if (live.kind === 'shape') drawItem(ctx, { ...live.item, transform: t }, deps.assets); // a few dozen points at most
+      if (live.kind === 'shape') {
+        // a few dozen points at most; torn paper shows as a plain band until it is put down (tearing is too slow per move)
+        const torn = live.item.brush === 'torn' || live.item.brush === 'torn2';
+        drawItem(ctx, { ...live.item, transform: t, ...(torn ? { brush: 'marker' as const, opacity: live.item.opacity * 0.8 } : {}) }, deps.assets);
+      }
       else live.preview.render(ctx, t, live.predicted); // incremental: only the new segment is drawn each frame
     }
     if (eraseQueue.length) {

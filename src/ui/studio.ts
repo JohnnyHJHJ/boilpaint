@@ -3,7 +3,7 @@ import type { BrushId } from '../model/types';
 import { colorWheel } from './color-wheel';
 import { ICONS } from './icons';
 import { buildLayersPanel, type LayersCtx } from './layers-panel';
-import { colorSetView } from './palette-panel';
+import { colorPair, colorSetView } from './palette-panel';
 import type { CurveHost } from './pressure-ui';
 import {
   BRUSH_GROUP_LABELS, BRUSH_LABELS, SHAPE_LABELS, brushPanel, brushTile, brushesIn, groupOf, type BrushGroup, el, iconButton, isBrush, safeStorage, toolLabel,
@@ -31,6 +31,12 @@ export interface StudioHost {
   settings: AllSettings;
   settingsChanged(): void;
   color(): string;
+  /** The color the wheel and swatches change (the drawing color or the second color). */
+  editColor(): string;
+  color2(): string;
+  editing(): 'main' | 'second';
+  setEditing(e: 'main' | 'second'): void;
+  swapColors(): void;
   setColor(c: string): void;
   recent(): string[];
   curve: CurveHost;
@@ -281,7 +287,7 @@ export function buildStudio(host: StudioHost): Studio {
     const key = settingsKey();
     if (interacting) { pendingProp = true; return; }
     pendingProp = false;
-    const k = `${key}|${host.color()}`;
+    const k = `${key}|${host.color()}|${host.color2()}`;
     const size = key ? host.settings[key].size : -1;
     if (k === propKey && size === propSize) return;
     const keepOpen = !!propBox.querySelector('details.bp-press[open]') || !propBox.querySelector('details.bp-press');
@@ -296,7 +302,7 @@ export function buildStudio(host: StudioHost): Studio {
       propSize = host.settings[key].size;
       host.settingsChanged();
       listKey = ''; renderList(); // the sample strokes follow the settings
-    }, key === 'eraser' ? undefined : host.curve);
+    }, key === 'eraser' ? undefined : host.curve, host.color2());
     panel.classList.add('bp-nested');
     panel.querySelector('.bp-panel-title')?.remove();
     const press = panel.querySelector('details.bp-press') as HTMLDetailsElement | null;
@@ -315,8 +321,11 @@ export function buildStudio(host: StudioHost): Studio {
 
   // ---------- right: color wheel, color sets, recent, layers ----------
   const R = sidebar('right', 'Color & layers');
-  const wheel = colorWheel(host.color(), (c) => host.setColor(c));
-  const sets = colorSetView((c) => host.setColor(c), host.color);
+  const wheel = colorWheel(host.editColor(), (c) => host.setColor(c));
+  const sets = colorSetView((c) => host.setColor(c), host.editColor);
+  const pair = colorPair(host);
+  const wheelBox = el('div', 'bp-wheelbox');
+  wheelBox.append(pair.root, wheel.root);
   const recentGrid = el('div', 'bp-swatch-grid bp-recent');
   const renderRecent = () => {
     recentGrid.replaceChildren();
@@ -326,7 +335,7 @@ export function buildStudio(host: StudioHost): Studio {
       const b = el('button', 'bp-swatch');
       b.type = 'button';
       b.style.background = c; b.dataset.color = c; b.title = c;
-      b.classList.toggle('on', c === host.color());
+      b.classList.toggle('on', c === host.editColor());
       b.addEventListener('click', () => host.setColor(c));
       recentGrid.appendChild(b);
     }
@@ -337,15 +346,16 @@ export function buildStudio(host: StudioHost): Studio {
   layers.box.querySelector('.bp-panel-title')?.remove();
   layers.box.classList.add('bp-nested');
   R.body.append(
-    section('wheel', 'Color wheel', wheel.root),
+    section('wheel', 'Color wheel', wheelBox),
     section('sets', 'Colors', setsBox),
     section('layers', 'Layers', layers.box),
   );
   R.body.lastElementChild!.classList.add('bp-sec-fill'); // layers take the room left; their list scrolls inside
 
-  let lastColor = host.color();
+  let lastColor = host.editColor();
   function refreshColor(): void {
-    const c = host.color();
+    pair.refresh();
+    const c = host.editColor();
     if (c !== lastColor) { lastColor = c; wheel.set(c); }
     sets.mark();
     renderRecent();

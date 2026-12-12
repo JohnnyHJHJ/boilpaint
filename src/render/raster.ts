@@ -1,16 +1,17 @@
 import { fillSpill, strokeSpill } from '../model/mixed-media';
 import { apply, itemBounds } from '../model/geometry';
-import type { Run } from '../model/runs';
+import type { Run, RunOp } from '../model/runs';
 import type { Item } from '../model/types';
-import { drawItem, type AssetCache } from './brushes';
+import type { AssetCache } from './brushes';
+import { drawOp, opItems } from './torn';
 
 /** x0 y0 x1 y1, integer canvas px, x1/y1 exclusive. */
 export type Box = [number, number, number, number];
 
 // Items are immutable: an edit produces a new object, so object identity is the version.
-const versions = new WeakMap<Item, number>();
+const versions = new WeakMap<RunOp, number>();
 let nextVersion = 1;
-function versionOf(it: Item): number {
+function versionOf(it: RunOp): number {
   let v = versions.get(it);
   if (v === undefined) { v = nextVersion++; versions.set(it, v); }
   return v;
@@ -39,9 +40,9 @@ export function appendedFrom(prev: readonly string[], next: readonly string[]): 
 }
 
 /** Canvas box the ops can paint (or erase), brush width and stamp slop included; null if empty. Pure. */
-export function opsBounds(ops: readonly Item[], w: number, h: number): Box | null {
+export function opsBounds(ops: readonly RunOp[], w: number, h: number): Box | null {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const it of ops) {
+  for (const it of ops.flatMap((o): Item[] => (o.kind === 'erase' ? [o] : opItems(o)))) {
     const t = it.transform;
     const sc = Math.max(Math.hypot(t[0], t[1]), Math.hypot(t[2], t[3]));
     if (it.kind === 'erase') {
@@ -103,7 +104,7 @@ export class RunRaster {
       if (from < 0) continue;
       const ctx = this.reset(e.canvas);
       const added = run.ops.slice(from);
-      for (const op of added) drawItem(ctx, op, assets);
+      for (const op of added) drawOp(ctx, op, assets);
       this.cache.delete(oldKey);
       e.baseKey = oldKey;
       e.dirty = opsBounds(added, this.width, this.height);
@@ -116,7 +117,7 @@ export class RunRaster {
     const canvas = this.spare.pop() ?? new OffscreenCanvas(this.width, this.height);
     const ctx = this.reset(canvas);
     ctx.clearRect(0, 0, this.width, this.height);
-    for (const op of run.ops) drawItem(ctx, op, assets);
+    for (const op of run.ops) drawOp(ctx, op, assets);
     const e: RasterEntry = { key, tokens, canvas, baseKey: null, dirty: null };
     this.cache.set(key, e);
     return e;
