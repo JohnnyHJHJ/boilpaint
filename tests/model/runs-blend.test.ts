@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { splitRuns, type PartOp } from '../../src/model/runs';
-import { planBake } from '../../src/render/bake';
+import { bakeCap, planBake } from '../../src/render/bake';
 import type { StrokeItem } from '../../src/model/types';
 
 const I = [1, 0, 0, 1, 0, 0] as [number, number, number, number, number, number];
@@ -38,5 +38,13 @@ describe('blend runs', () => {
   test('bakes never reach a blend run', () => {
     expect(planBake(null, Array.from({ length: 20 }, (_, i) => `k${i}`), 4, 8, 5).count).toBe(5);
     expect(planBake(null, Array.from({ length: 20 }, (_, i) => `k${i}`), 4, 8, 0).count).toBe(0);
+  });
+});
+
+describe('bake cap with blend runs', () => {
+  test('blend runs stay live while few, and bake (blending within the layer) once too many pile up', () => {
+    expect(bakeCap(20, -1)).toBe(Infinity);
+    expect(bakeCap(20, 15)).toBe(15); // 5 live runs from the first blend up: under 2 budgets
+    expect(bakeCap(40, 15)).toBe(Infinity); // 25 above it: memory wins, bake as usual
   });
 });

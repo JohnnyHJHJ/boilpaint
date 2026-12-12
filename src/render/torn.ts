@@ -153,12 +153,32 @@ const BLEND_OPS: Record<InsideBlend, GlobalCompositeOperation> = {
   normal: 'source-over', multiply: 'multiply', screen: 'screen', add: 'lighter', overlay: 'overlay',
 };
 
+/** A torn piece as drawn: its edge (shadow, rim, color, flecks) and a two-tone middle, at (ox, oy) in canvas px. */
+interface Piece { edge: OffscreenCanvas; mid: OffscreenCanvas | null; ox: number; oy: number; W: number; H: number; box: string }
+
+/** Finished pieces by op (a stroke or merged group), most recently used last, within a pixel budget. */
+const pieces = new Map<object, Piece>();
+const PIECE_BUDGET_PX = 12e6;
+let piecePx = 0;
+function remember(key: object, pc: Piece): void {
+  const old = pieces.get(key);
+  if (old) { pieces.delete(key); piecePx -= old.W * old.H * (old.mid ? 2 : 1); }
+  pieces.set(key, pc);
+  piecePx += pc.W * pc.H * (pc.mid ? 2 : 1);
+  for (const [k, v] of pieces) {
+    if (piecePx <= PIECE_BUDGET_PX || k === key) break;
+    pieces.delete(k);
+    piecePx -= v.W * v.H * (v.mid ? 2 : 1);
+  }
+}
+
 /**
  * Torn paper for one stroke or a merged group, into ctx (whatever its transform). part 'all' draws everything (a
  * two-tone middle blends into ctx); 'edge' leaves out a two-tone middle; 'inside' draws only that middle, plain (the
- * compositor blends its run). The members' newest one sets the opacity, color and inside.
+ * compositor blends its run). The members' newest one sets the opacity, color and inside; the oldest one the tear, so
+ * adding paper doesn't re-tear what is there. `key` (the op) lets a finished piece be reused, e.g. by the other half.
  */
-export function drawTorn(ctx: Ctx, members: StrokeItem[], cuts: EraseItem[][], part: 'all' | 'edge' | 'inside', assets: AssetCache): void {
+export function drawTorn(ctx: Ctx, members: StrokeItem[], cuts: EraseItem[][], part: 'all' | 'edge' | 'inside', assets: AssetCache, key?: object): void {
   const top = members[members.length - 1];
   const sc = scaleOf(top.transform);
   const { band, depth, rough } = tornParams(top.size, sc);
@@ -167,15 +187,40 @@ export function drawTorn(ctx: Ctx, members: StrokeItem[], cuts: EraseItem[][], p
     const r = (m.size * scaleOf(m.transform)) / 2, p = canvasPts(m);
     for (let i = 0; i + 1 < p.length; i += 2) { x0 = Math.min(x0, p[i] - r); y0 = Math.min(y0, p[i + 1] - r); x1 = Math.max(x1, p[i] + r); y1 = Math.max(y1, p[i + 1] + r); }
   }
-  if (x0 === Infinity) return;
+  if (![x0, y0, x1, y1].every(Number.isFinite)) return; // no points, or broken ones
   const P = Math.ceil(depth * 3 + rough * 2 + 4);
-  const ox = Math.floor(x0) - P, oy = Math.floor(y0) - P;
-  const W = Math.ceil(x1) + P - ox, H = Math.ceil(y1) + P - oy;
-  if (W <= 0 || H <= 0 || W * H > 16e6) return;
+  // Only what can show on the canvas is worked out (a huge piece is clipped, not dropped).
+  const cw = ctx.canvas.width, ch = ctx.canvas.height;
+  const ox = Math.max(-P, Math.floor(x0) - P), oy = Math.max(-P, Math.floor(y0) - P);
+  const W = Math.min(cw + P, Math.ceil(x1) + P) - ox, H = Math.min(ch + P, Math.ceil(y1) + P) - oy;
+  if (W <= 0 || H <= 0 || W * H > 24e6) return;
   const two = top.brush === 'torn2';
   const ins = two ? insideOf(top) : null;
-  const seed = top.seed >>> 0;
+  const box = `${ox},${oy},${W},${H}`;
+  let pc = key ? pieces.get(key) : undefined;
+  if (!pc || pc.box !== box) {
+    pc = makePiece(members, cuts, ox, oy, W, H, band, depth, rough, sc, top, two, ins, assets);
+    pc.box = box;
+    if (key) remember(key, pc);
+  } else remember(key!, pc); // most recently used
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (part !== 'inside') {
+    ctx.globalAlpha = top.opacity;
+    ctx.drawImage(pc.edge, ox, oy);
+  }
+  if (pc.mid && ins && part !== 'edge') {
+    ctx.globalAlpha = top.opacity * ins.opacity;
+    ctx.globalCompositeOperation = part === 'all' ? BLEND_OPS[ins.blend] : 'source-over'; // 'inside': its run blends in GL
+    ctx.drawImage(pc.mid, ox, oy);
+  }
+  ctx.restore();
+}
 
+function makePiece(members: StrokeItem[], cuts: EraseItem[][], ox: number, oy: number, W: number, H: number, band: number,
+  depth: number, rough: number, sc: number, top: StrokeItem, two: boolean, ins: ReturnType<typeof insideOf> | null,
+  assets: AssetCache): Piece {
+  const seed = members[0].seed >>> 0;
   // The piece (white rim showing) and its colored face, a little smaller; then the middle hole the same way.
   const raw = can('torn-raw', W, H);
   sweep(raw.getContext('2d')!, members, cuts, ox, oy, 0, assets);
@@ -188,9 +233,9 @@ export function drawTorn(ctx: Ctx, members: StrokeItem[], cuts: EraseItem[][], p
   tear(rawH, W, H, ox, oy, rough, 0.6, seed + 7, [[holeFace, 0.38]]);
   tear(rawH, W, H, ox, oy, rough, 0.38, seed + 11, [[holeRim, 0.55]]);
 
-  const out = can('torn-out', W, H);
-  const o = out.getContext('2d')!;
-  if (part !== 'inside') {
+  const edge = new OffscreenCanvas(W, H);
+  const o = edge.getContext('2d')!;
+  {
     // The ring of paper (the whole piece for two-tone: its middle is paper too, only drawn in another run).
     const piece = can('torn-piece', W, H);
     piece.getContext('2d')!.drawImage(paper, 0, 0);
@@ -247,8 +292,9 @@ export function drawTorn(ctx: Ctx, members: StrokeItem[], cuts: EraseItem[][], p
     o.drawImage(lip, 0, 0);
     o.globalAlpha = 1;
   }
-  if (two && ins && part !== 'edge') {
-    const mid = can('torn-mid', W, H);
+  let mid: OffscreenCanvas | null = null;
+  if (two && ins) {
+    mid = new OffscreenCanvas(W, H);
     const mg = mid.getContext('2d')!;
     mg.drawImage(holeRim, 0, 0);
     if (ins.fill === 'color') fillWith(mid, W, H, ins.color);
@@ -265,22 +311,9 @@ export function drawTorn(ctx: Ctx, members: StrokeItem[], cuts: EraseItem[][], p
       mg.drawImage(holeRim, 0, 0);
       mg.globalCompositeOperation = 'source-over';
     }
-    if (part === 'all' && ins.blend !== 'normal') {
-      // drawn straight into ctx with the blend, after the edge (they do not overlap)
-      flush(ctx, out, ox, oy, W, H, top.opacity);
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.globalCompositeOperation = BLEND_OPS[ins.blend];
-      ctx.globalAlpha = top.opacity * ins.opacity;
-      ctx.drawImage(mid, 0, 0, W, H, ox, oy, W, H);
-      ctx.restore();
-      return;
-    }
-    o.globalAlpha = ins.opacity;
-    o.drawImage(mid, 0, 0);
-    o.globalAlpha = 1;
   }
-  flush(ctx, out, ox, oy, W, H, top.opacity);
+  if (W * H > 2e6) cans.clear(); // big scratch canvases are not kept between pieces
+  return { edge, mid, ox, oy, W, H, box: '' };
 }
 
 function flush(ctx: Ctx, out: OffscreenCanvas, ox: number, oy: number, W: number, H: number, opacity: number): void {
@@ -302,9 +335,11 @@ function drawUnion(ctx: Ctx, op: MergeOp, assets: AssetCache): void {
     const r = m.size * scaleOf(m.transform) + 8, p = canvasPts(m);
     for (let i = 0; i + 1 < p.length; i += 2) { x0 = Math.min(x0, p[i] - r); y0 = Math.min(y0, p[i + 1] - r); x1 = Math.max(x1, p[i] + r); y1 = Math.max(y1, p[i + 1] + r); }
   }
-  if (x0 === Infinity) return;
-  const ox = Math.floor(x0), oy = Math.floor(y0), W = Math.ceil(x1) - ox, H = Math.ceil(y1) - oy;
-  if (W * H > 16e6) return;
+  if (![x0, y0, x1, y1].every(Number.isFinite)) return;
+  // only what can show on the canvas (a huge shape is clipped, not dropped)
+  const ox = Math.max(0, Math.floor(x0)), oy = Math.max(0, Math.floor(y0));
+  const W = Math.min(ctx.canvas.width, Math.ceil(x1)) - ox, H = Math.min(ctx.canvas.height, Math.ceil(y1)) - oy;
+  if (W <= 0 || H <= 0 || W * H > 24e6) return;
   const sheet = new OffscreenCanvas(W, H);
   const g = sheet.getContext('2d')!;
   const shift: Mat2D = [1, 0, 0, 1, -ox, -oy];
@@ -318,14 +353,14 @@ function drawUnion(ctx: Ctx, op: MergeOp, assets: AssetCache): void {
 /** Draws any run op: plain items, merged groups and torn two-tone halves. */
 export function drawOp(ctx: Ctx, op: RunOp, assets: AssetCache): void {
   if (op.kind === 'merge') {
-    if (isTorn(op.members[0].brush)) drawTorn(ctx, op.members, op.cuts, 'all', assets);
+    if (isTorn(op.members[0].brush)) drawTorn(ctx, op.members, op.cuts, 'all', assets, op);
     else drawUnion(ctx, op, assets);
     return;
   }
   if (op.kind === 'part') {
     const of = op.of;
-    if (of.kind === 'merge') drawTorn(ctx, of.members, of.cuts, op.part, assets);
-    else drawTorn(ctx, [of], [], op.part, assets);
+    if (of.kind === 'merge') drawTorn(ctx, of.members, of.cuts, op.part, assets, of);
+    else drawTorn(ctx, [of], [], op.part, assets, of);
     return;
   }
   drawItem(ctx, op, assets);

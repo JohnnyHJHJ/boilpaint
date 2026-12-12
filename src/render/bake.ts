@@ -32,3 +32,13 @@ export function planBake(prev: { keys: readonly string[]; frames: number } | nul
   }
   return { count, from };
 }
+
+/**
+ * The most runs a layer may bake given its first blend run (-1: none). Blend runs blend into the layers below only
+ * while live, so they stay live; but past 2 budgets of live runs above them, memory wins and they bake too (then they
+ * blend within the layer). Pure.
+ */
+export function bakeCap(total: number, firstBlend: number, budget = RUN_BUDGET): number {
+  if (firstBlend < 0 || total - firstBlend > budget * 2) return Infinity;
+  return firstBlend;
+}

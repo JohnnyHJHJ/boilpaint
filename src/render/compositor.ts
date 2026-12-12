@@ -4,7 +4,7 @@ import { splitRuns, type Run } from '../model/runs';
 import type { InsideBlend } from '../model/types';
 import type { BoilSetting, BoilType, Layer, PictureLayer, Mat2D, Project } from '../model/types';
 import { isPicture, type Item } from '../model/types';
-import { planBake } from './bake';
+import { bakeCap, planBake } from './bake';
 import type { AssetCache } from './brushes';
 import { drawOp, opItems } from './torn';
 import {
@@ -441,7 +441,7 @@ export class Compositor {
     const prevRuns = new Map(st.runs.map((r) => [r.key, r]));
     const keyed = splitRuns(items).map((run) => ({ run, key: runCacheKey(run, assets) }));
     const firstBlend = keyed.findIndex((r) => r.run.blend);
-    const plan = planBake(st.bake, keyed.map((r) => r.key), frames, undefined, firstBlend < 0 ? Infinity : firstBlend);
+    const plan = planBake(st.bake, keyed.map((r) => r.key), frames, undefined, bakeCap(keyed.length, firstBlend));
 
     const liveKeys = new Set<string>();
     const liveCanvases = new Set<OffscreenCanvas>();
@@ -535,7 +535,7 @@ export class Compositor {
       for (let f = 0; f < frames; f++) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, bk.targets[f].fbo);
         this.scissor(r.bounds);
-        this.boilPass(tex, r.run.boil, f, frames, r.hash, 1, IDENT3, p.width, p.height, 0);
+        this.boilPass(tex, r.run.boil, f, frames, r.hash, 1, IDENT3, p.width, p.height, 0, r.run.blend);
       }
       bk.bounds = unionBox(bk.bounds, r.bounds);
     }
@@ -652,8 +652,12 @@ export class Compositor {
       // Overlay can't read the color under it here: it is drawn as half multiply, then half screen.
       const passes: Array<[InsideBlend, number]> = blend === 'overlay' ? [['multiply', 0.5], ['screen', 0.5]] : [[blend, 1]];
       for (const [b, k] of passes) {
-        if (b === 'multiply') gl.blendFuncSeparate(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-        else if (b === 'screen') gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_COLOR, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        if (b === 'multiply') {
+          // premultiplied multiply = Cs*Cd + Cs*(1-Ad) + Cd*(1-As): over a see-through spot it is the color itself
+          gl.blendFuncSeparate(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+          this.boilPass(tex, boil, fi, frames, hash, opacity * k, inv, srcW, srcH, posterize);
+          gl.blendFuncSeparate(gl.ONE_MINUS_DST_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        } else if (b === 'screen') gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_COLOR, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         else gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         this.boilPass(tex, boil, fi, frames, hash, opacity * k, inv, srcW, srcH, posterize);
       }

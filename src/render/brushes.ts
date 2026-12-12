@@ -533,7 +533,7 @@ function drawFill(ctx: Ctx, it: Extract<Item, { kind: 'fill' }>, assets: AssetCa
 
 /** Draw one item onto the (identity-based, 1:1) raster canvas. Erase items cut with destination-out. */
 export function drawItem(ctx: OffscreenCanvasRenderingContext2D, it: Item, assets: AssetCache): void {
-  if (it.kind === 'stroke' && isTorn(it.brush)) { drawTorn(ctx, [it], [], 'all', assets); return; }
+  if (it.kind === 'stroke' && isTorn(it.brush)) { drawTorn(ctx, [it], [], 'all', assets, it); return; }
   if (it.kind === 'shape' && isTorn(it.brush)) {
     const { shape: _s, a: _a, b: _b, ...rest } = it;
     drawTorn(ctx, [{ ...rest, kind: 'stroke', points: shapePoints(it.shape, it.a, it.b) }], [], 'all', assets);

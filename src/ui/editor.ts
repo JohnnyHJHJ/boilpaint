@@ -1459,6 +1459,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
         item: {
           id: newId(), kind: 'shape', shape: shapeKind, brush: lastBrush, color: palette.color(), size: s.size, opacity: s.opacity,
           a: [r2(x), r2(y)], b: [r2(x), r2(y)], boil: { ...s.boil }, seed: randomSeed(), transform: IDENTITY,
+          ...(lastBrush === 'torn2' ? { color2: palette.color2(), inside: { ...(s.inside ?? DEFAULT_INSIDE) } } : {}),
         },
       };
     } else if (tool === 'fill') {
@@ -1706,7 +1707,11 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     }
     if (live && (live.kind === 'stroke' || live.kind === 'erase' || live.kind === 'shape')) {
       const t = viewMatrix(view);
-      if (live.kind === 'shape') drawItem(ctx, { ...live.item, transform: t }, deps.assets); // a few dozen points at most
+      if (live.kind === 'shape') {
+        // a few dozen points at most; torn paper shows as a plain band until it is put down (tearing is too slow per move)
+        const torn = live.item.brush === 'torn' || live.item.brush === 'torn2';
+        drawItem(ctx, { ...live.item, transform: t, ...(torn ? { brush: 'marker' as const, opacity: live.item.opacity * 0.8 } : {}) }, deps.assets);
+      }
       else live.preview.render(ctx, t, live.predicted); // incremental: only the new segment is drawn each frame
     }
     if (eraseQueue.length) {
