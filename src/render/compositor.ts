@@ -1,10 +1,12 @@
 import { fillSpill, strokeSpill } from '../model/mixed-media';
 import { apply, invert, itemBounds } from '../model/geometry';
 import { splitRuns, type Run } from '../model/runs';
+import type { InsideBlend } from '../model/types';
 import type { BoilSetting, BoilType, Layer, PictureLayer, Mat2D, Project } from '../model/types';
 import { isPicture, type Item } from '../model/types';
 import { planBake } from './bake';
-import { drawItem, type AssetCache } from './brushes';
+import type { AssetCache } from './brushes';
+import { drawOp, opItems } from './torn';
 import {
   createCanvasTexture, createImageTexture, createProgram, createTarget, cssColorPremultiplied, deleteTarget, getGL,
   uploadBitmap, uploadRegion, uploadSub, type GL, type Program, type Target,
@@ -43,8 +45,7 @@ function clampBox(x0: number, y0: number, x1: number, y1: number, w: number, h: 
 /** Bounds a run's pass can touch: union of its draw items' bounds (scaled brush width included) plus how far its effect reaches. */
 export function runBounds(run: Run, w: number, h: number): Box | null {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const it of run.ops) {
-    if (it.kind === 'erase') continue;
+  for (const it of run.ops.flatMap(opItems)) {
     const b = itemBounds(it);
     if (b.w <= 0 && b.h <= 0) continue; // no geometry
     // itemBounds pads by size/2 in item space; a scaling transform widens the brush too.
@@ -439,7 +440,8 @@ export class Compositor {
     const p = this.project!;
     const prevRuns = new Map(st.runs.map((r) => [r.key, r]));
     const keyed = splitRuns(items).map((run) => ({ run, key: runCacheKey(run, assets) }));
-    const plan = planBake(st.bake, keyed.map((r) => r.key), frames);
+    const firstBlend = keyed.findIndex((r) => r.run.blend);
+    const plan = planBake(st.bake, keyed.map((r) => r.key), frames, undefined, firstBlend < 0 ? Infinity : firstBlend);
 
     const liveKeys = new Set<string>();
     const liveCanvases = new Set<OffscreenCanvas>();
@@ -525,7 +527,7 @@ export class Compositor {
         ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = 'source-over';
         ctx.clearRect(0, 0, p.width, p.height);
-        for (const op of r.run.ops) drawItem(ctx, op, assets);
+        for (const op of r.run.ops) drawOp(ctx, op, assets);
         scratchTex ??= this.allocTexture();
         uploadSub(gl, scratchTex, scratch);
         tex = scratchTex;
@@ -628,7 +630,7 @@ export class Compositor {
     }
     for (const r of runs) {
       this.scissor(r.bounds!);
-      this.boilPass(texByKey.get(r.key)!, r.run.boil, fi, frames, r.hash, runOpacity, IDENT3, p.width, p.height, 0);
+      this.boilPass(texByKey.get(r.key)!, r.run.boil, fi, frames, r.hash, runOpacity, IDENT3, p.width, p.height, 0, r.run.blend);
     }
     if (!direct) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, comp.fbo);
@@ -643,8 +645,21 @@ export class Compositor {
   }
 
   private boilPass(tex: WebGLTexture, boil: BoilSetting, fi: number, frames: number, hash: number, opacity: number,
-    inv: Float32Array, srcW: number, srcH: number, posterize: number): void {
+    inv: Float32Array, srcW: number, srcH: number, posterize: number, blend?: InsideBlend): void {
     const gl = this.gl;
+    if (blend && blend !== 'normal') {
+      // A torn two-tone middle over what is under it (premultiplied color; alpha always composites as "over").
+      // Overlay can't read the color under it here: it is drawn as half multiply, then half screen.
+      const passes: Array<[InsideBlend, number]> = blend === 'overlay' ? [['multiply', 0.5], ['screen', 0.5]] : [[blend, 1]];
+      for (const [b, k] of passes) {
+        if (b === 'multiply') gl.blendFuncSeparate(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        else if (b === 'screen') gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_COLOR, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        else gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        this.boilPass(tex, boil, fi, frames, hash, opacity * k, inv, srcW, srcH, posterize);
+      }
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      return;
+    }
     // Still runs skip the effect: the 'none' program is a straight (transformed, posterized) copy.
     const prog = this.boilProgs.get(effectiveType(boil))!;
     gl.useProgram(prog.prog);

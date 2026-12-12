@@ -1,5 +1,6 @@
 import { mulberry32 } from '../model/rng';
 import { drawMixedBrush, drawMixedFill } from './mixed';
+import { drawTorn, isTorn } from './torn';
 import type { BrushId, FillItem, Item, Mat2D } from '../model/types';
 
 /** Decoded pictures by asset id. `ensure` (when present) loads ids that are decoded on demand, such as video frames. */
@@ -532,6 +533,7 @@ function drawFill(ctx: Ctx, it: Extract<Item, { kind: 'fill' }>, assets: AssetCa
 
 /** Draw one item onto the (identity-based, 1:1) raster canvas. Erase items cut with destination-out. */
 export function drawItem(ctx: OffscreenCanvasRenderingContext2D, it: Item, assets: AssetCache): void {
+  if (it.kind === 'stroke' && isTorn(it.brush)) { drawTorn(ctx, [it], [], 'all', assets); return; }
   ctx.save();
   const t = it.transform as Mat2D;
   // Pixel items snap the translation to whole pixels so stamps stay crisp. fillRect ignores
