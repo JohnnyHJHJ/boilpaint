@@ -1,3 +1,5 @@
+import { expandStickers } from '../model/sticker';
+import { paintLayers } from '../storage/thumb';
 import { frameCount, isAnimated, layerHasContent } from '../model/anim';
 import { addDrawingLayer, duplicateLayer, getLayer, mergeDown, mergeDownBlocker, moveLayer, removeLayer, updateLayer } from '../model/project';
 import { isPicture, type Layer, type Project } from '../model/types';
@@ -34,7 +36,9 @@ function thumbnail(p: Project, l: Layer, assets: AssetCache): OffscreenCanvas | 
   if (hit && hit.width === w && hit.height === h) return hit;
   const c = new OffscreenCanvas(w, h);
   const g = c.getContext('2d')!;
-  if (l.kind === 'drawing') {
+  if (l.kind === 'sticker') {
+    paintLayers(g, expandStickers({ ...p, layers: [l] }, 0), s, w, h, assets);
+  } else if (l.kind === 'drawing') {
     for (const it of l.items) drawItem(g, { ...it, transform: it.transform.map((v) => v * s) as typeof it.transform }, assets);
   } else {
     const [a, b, cc, d, e, f] = l.transform;

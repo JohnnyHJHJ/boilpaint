@@ -1,3 +1,4 @@
+import { expandStickers, stickerFrame } from '../model/sticker';
 import { GestureTracker } from '../input/gestures';
 import { PenTracker, guardTouches } from '../input/pointer';
 import { FingerHold, FINGER_HOLD_MS, FINGER_HOLD_SLOP_PX } from '../input/finger-hold';
@@ -18,7 +19,7 @@ import { openVideoImport } from './import-video';
 import { isVideoFile } from '../model/video-sampling';
 import { setScan } from '../model/scan';
 import {
-  IDENTITY, isPicture, type BrushId, type PaperType, type DrawingLayer, type DrawItem, type EraseItem, type FillEffect, type ImageLayer, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
+  IDENTITY, isPlaced, type BrushId, type PaperType, type DrawingLayer, type DrawItem, type EraseItem, type FillEffect, type ImageLayer, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
 } from '../model/types';
 import { decodeBitmap } from '../render/assets';
 import { drawItem, type AssetCache } from '../render/brushes';
@@ -225,7 +226,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let animView = safeStorage()?.getItem(ANIMVIEW_KEY) === '1';
   const thumbs = new Map<number, { sig: unknown[]; canvas: OffscreenCanvas }>();
   let frameClip: FrameClip | null = null;
-  let thumbTimer = 0; // frame pictures waiting to be drawn (declared up here: refreshFrames runs during setup)
+  let thumbTimer = 0;
+  let lastStickerKey = ''; // frame pictures waiting to be drawn (declared up here: refreshFrames runs during setup)
   let lastInkAt = 0;
   const timeline = buildTimeline({
     count: () => frameCount(full),
@@ -260,6 +262,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     dirty = true;
     // While exporting the editor's rasters are released (the export needs the memory); closing the dialog rebuilds them.
     if (exporting || glLost) return;
+    q = expandStickers(q, stickerClock());
+    lastStickerKey = stickerKey(stickerClock());
     compositor.setProject(q, deps.assets);
     wantVideo();
   }
@@ -391,8 +395,19 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     refreshFrames();
     if (!fromPlayback) { syncSelect(); refreshLayers(); }
   }
+  /** Seconds into the animation: where animated stickers are in their own loops. */
+  function stickerClock(): number {
+    return playing ? playV0 / 24 + (performance.now() - playT0) / 1000 : (cur * animHold(animOf(full))) / 24;
+  }
+  /** Which frame each animated sticker shows at t ('' with none), so playback re-sends only when one changes. */
+  function stickerKey(t: number): string {
+    let k = '';
+    for (const l of full.layers) if (l.kind === 'sticker' && l.count > 1) k += `${stickerFrame(l, t)},`;
+    return k;
+  }
+  const canPlay = () => frameCount(full) >= 2 || full.layers.some((l) => l.kind === 'sticker' && l.count > 1);
   function startPlay(): void {
-    if (frameCount(full) < 2 || playing) return;
+    if (!canPlay() || playing) return;
     endSelection(true);
     popover.close();
     playing = true;
@@ -406,6 +421,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     playing = false;
     overlayDirty = true;
     dirty = true; // back to the straight sheet
+    if (full.layers.some((l) => l.kind === 'sticker')) pushGL(); // stickers back to the shown frame's moment
     refreshFrames();
     refreshLayers();
   }
@@ -423,7 +439,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const n = frameCount(full);
     playBtn.textContent = playing ? '❚❚' : '▶';
     playBtn.title = playing ? 'Pause' : 'Play';
-    playBtn.disabled = n < 2;
+    playBtn.disabled = !canPlay();
     moreFrameBtn.disabled = false;
     addFrameBtn.disabled = n >= MAX_ANIM_FRAMES;
     const key = `${n}`;
@@ -631,7 +647,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     sel.clear();
     hiddenIds = null;
     if (!layer) { pushGL(); return; }
-    if (isPicture(layer)) commitProject(updateLayer(p, layer.id, { transform: mul(m, layer.transform) }));
+    if (isPlaced(layer)) commitProject(updateLayer(p, layer.id, { transform: mul(m, layer.transform) }));
     else commitProject(updateLayer(p, layer.id, { items: transformItems(layer, ids, m).items }));
     pushGL();
   }
@@ -640,7 +656,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   function syncSelect(): void {
     if (tool !== 'select' || sel.active || sel.lassoing) return;
     const l = getLayer(p, p.activeLayerId);
-    if (l && isPicture(l)) sel.begin({ image: l });
+    if (l && isPlaced(l)) sel.begin({ image: l });
   }
 
   /** Applies `fn` (after folding in the pending transform) to the layer as one history step; reselects `again` ids. */
@@ -1318,7 +1334,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     popover.close();
     if (tool === 'select') { startSelectPress(x, y); overlayDirty = true; return; }
     const drawing = route === 'erase' || isBrush(tool) || tool === 'shape' || tool === 'fill' || tool === 'lasso';
-    if (drawing && !activeDrawingLayer() && !(route === 'erase' && activeImageLayer())) { say('Pick a drawing layer to draw'); return; }
+    if (drawing && !activeDrawingLayer() && !(route === 'erase' && activeImageLayer())) {
+      say(getLayer(p, p.activeLayerId)?.kind === 'sticker' ? 'Stickers move with the select tool' : 'Pick a drawing layer to draw');
+      return;
+    }
     if (route === 'erase') {
       const item: EraseItem = { id: newId(), kind: 'erase', size: settings.eraser.size, points: [r2(x), r2(y)], transform: IDENTITY };
       // Preview the eraser as background-colored ink sharing the item's points; the real cut happens on lift.
@@ -1883,6 +1902,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       const v = playV0 + Math.floor(((now - playT0) * 24) / 1000);
       const f = animFrameAt(v, animOf(full));
       if (f !== cur) goFrame(f, true);
+      else if (stickerKey(stickerClock()) !== lastStickerKey) pushGL(); // a sticker's own frame moved on
     }
     const bf = boilFrameAt(Math.floor((now * 24) / 1000), p.timing);
     if (glLost || exporting) {

@@ -1,0 +1,72 @@
+import { mul } from './geometry';
+import type { AnimFps, DrawingLayer, ImageLayer, Item, Layer, Project, StickerLayer, StickerPart } from './types';
+import { referencedAssets } from './assets';
+
+/** A sticker in the library: a drawing's visible strokes and pictures (no paper), with its frames and speed. */
+export interface Sticker {
+  id: string; name: string; rev: number; width: number; height: number; fps: AnimFps; count: number;
+  layers: StickerPart[]; updatedAt: number; sourceId?: string;
+}
+
+/** A newly placed sticker's long side fills this share of the canvas. */
+export const STICKER_FIT = 0.6;
+
+export function makeSticker(p: Project, id: string, rev: number): Sticker {
+  const layers = p.layers.filter((l): l is StickerPart => l.visible && (l.kind === 'drawing' || l.kind === 'image'));
+  const count = layers.some((l) => l.kind === 'drawing' && l.frames) ? Math.max(1, p.anim?.count ?? 1) : 1;
+  return { id, name: p.name, rev, width: p.width, height: p.height, fps: p.anim?.fps ?? 8, count, layers, updatedAt: Date.now(), sourceId: p.id };
+}
+
+/** Every picture and fill mask a sticker needs. */
+export function stickerAssets(s: Sticker): Set<string> {
+  return referencedAssets({ layers: s.layers } as Project);
+}
+
+export function placeSticker(p: Project, s: Sticker, layerId: string): Project {
+  const k = Math.min((p.width * STICKER_FIT) / s.width, (p.height * STICKER_FIT) / s.height);
+  const layer: StickerLayer = {
+    kind: 'sticker', id: layerId, name: `Sticker: ${s.name}`, visible: true, opacity: 1, stickerId: s.id, rev: s.rev,
+    w: s.width, h: s.height, fps: s.fps, count: s.count, layers: s.layers,
+    transform: [k, 0, 0, k, (p.width - s.width * k) / 2, (p.height - s.height * k) / 2],
+  };
+  return { ...p, layers: [...p.layers, layer], activeLayerId: layerId };
+}
+
+/** The library sticker saved again: new content, same place, size, opacity and name slot. */
+export function refreshSticker(l: StickerLayer, s: Sticker): StickerLayer {
+  return { ...l, name: `Sticker: ${s.name}`, rev: s.rev, w: s.width, h: s.height, fps: s.fps, count: s.count, layers: s.layers };
+}
+
+/** Which of its own frames a sticker shows `t` seconds in. */
+export function stickerFrame(l: StickerLayer, t: number): number {
+  const n = Math.max(1, l.count);
+  return ((Math.floor(t * l.fps + 1e-6) % n) + n) % n;
+}
+
+/** Transformed copies per sticker layer object (layers are immutable, so a changed sticker is a new key). */
+const cache = new WeakMap<StickerLayer, Layer[][]>();
+
+function partsAt(l: StickerLayer): Layer[][] {
+  let hit = cache.get(l);
+  if (hit) return hit;
+  const moveAll = (items: Item[]): Item[] => items.map((it) => ({ ...it, transform: mul(l.transform, it.transform) }));
+  const per: Layer[][] = []; // per[f] = the parts on sticker frame f
+  const moved = l.layers.map((part): { still?: Layer; frames?: Item[][]; base?: DrawingLayer } => {
+    const id = `${l.id}:${part.id}`, visible = l.visible && part.visible, opacity = l.opacity * part.opacity;
+    if (part.kind === 'image') return { still: { ...(part as ImageLayer), id, visible, opacity, transform: mul(l.transform, part.transform) } };
+    if (part.frames) return { frames: part.frames.map(moveAll), base: { ...part, id, visible, opacity } };
+    return { still: { ...part, id, visible, opacity, items: moveAll(part.items) } };
+  });
+  for (let f = 0; f < Math.max(1, l.count); f++) {
+    per.push(moved.map((m) => m.still ?? { ...m.base!, frames: m.frames!, items: m.frames![Math.min(f, m.frames!.length - 1)] ?? [] }));
+  }
+  hit = per;
+  cache.set(l, hit);
+  return hit;
+}
+
+/** The project as the renderer sees it `t` seconds in: every sticker layer becomes its own plain layers. */
+export function expandStickers(p: Project, t: number): Project {
+  if (!p.layers.some((l) => l.kind === 'sticker')) return p;
+  return { ...p, layers: p.layers.flatMap((l) => (l.kind === 'sticker' ? partsAt(l)[stickerFrame(l, t)] : [l])) };
+}

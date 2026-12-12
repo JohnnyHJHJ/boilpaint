@@ -1,3 +1,4 @@
+import { referencedAssets } from './assets';
 import type { Project } from './types';
 
 export class History {
@@ -43,9 +44,6 @@ export class History {
 /** The picture and video assets any of these projects shows (so others can be let go). */
 export function assetsInUse(ps: Project[]): Set<string> {
   const ids = new Set<string>();
-  for (const p of ps) for (const l of p.layers) {
-    if (l.kind === 'image') ids.add(l.asset);
-    else if (l.kind === 'video') { ids.add(l.asset); for (const f of l.frames) ids.add(f); }
-  }
+  for (const p of ps) for (const id of referencedAssets(p)) ids.add(id);
   return ids;
 }

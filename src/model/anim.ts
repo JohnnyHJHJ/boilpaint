@@ -1,3 +1,4 @@
+import { expandStickers } from './sticker';
 import { loopVideoFrames } from './timing';
 import { VIDEO_FPS, type Anim, type AnimFps, type DrawingLayer, type FrameTag, type Item, type Layer, type Project, type VideoLayer } from './types';
 
@@ -221,7 +222,7 @@ export function setAnim(p: Project, patch: Partial<Anim>): Project {
 
 /** True when any frame of any layer has something on it. */
 export function layerHasContent(l: Layer): boolean {
-  if (l.kind === 'image' || l.kind === 'video') return true;
+  if (l.kind !== 'drawing') return true;
   return l.items.length > 0 || (isAnimated(l) && l.frames.some((f) => f.length > 0));
 }
 
@@ -257,10 +258,11 @@ export function sanitizeAnim(p: Project): Project {
  */
 export function frameSig(p: Project, f: number): unknown[] {
   const sig: unknown[] = [p.background, p.width, p.height];
-  const v = atFrame(p, f);
+  const v = expandStickers(atFrame(p, f), f / animOf(p).fps);
   for (const l of v.layers) {
     sig.push(l.visible, l.opacity);
     if (l.kind === 'drawing') sig.push(l.items);
+    else if (l.kind === 'sticker') sig.push(l);
     else sig.push(l.asset, l.transform, l.w, l.h);
   }
   return sig;

@@ -38,6 +38,12 @@ function validLayer(l: unknown): boolean {
     return typeof l.asset === 'string' && isNum(l.w) && isNum(l.h) && Array.isArray(l.frames) && l.frames.length >= 1
       && l.frames.length <= MAX_ANIM_FRAMES && l.frames.every((f) => typeof f === 'string');
   }
+  if (l.kind === 'sticker') {
+    return typeof l.stickerId === 'string' && isNum(l.w) && isNum(l.h) && isNum(l.rev) && isNum(l.fps) && Number.isInteger(l.count)
+      && (l.count as number) >= 1 && (l.count as number) <= MAX_ANIM_FRAMES && Array.isArray(l.transform) && l.transform.length === 6
+      && l.transform.every(isNum) && Array.isArray(l.layers) && l.layers.length <= 20
+      && l.layers.every((x) => isObj(x) && (x.kind === 'drawing' || x.kind === 'image') && validLayer(x));
+  }
   return false;
 }
 

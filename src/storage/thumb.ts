@@ -1,3 +1,4 @@
+import { expandStickers } from '../model/sticker';
 import { paperScale, paperTile } from '../render/paper';
 import { atFrame } from '../model/anim';
 import { isPicture, type Mat2D, type Project } from '../model/types';
@@ -35,7 +36,7 @@ export async function makeThumb(p: Project, assets: AssetCache): Promise<Blob | 
     g.fillStyle = p.background;
     g.fillRect(0, 0, w, h);
     g.imageSmoothingQuality = 'high';
-    const first = atFrame(p, 0);
+    const first = expandStickers(atFrame(p, 0), 0);
     // Video frames are decoded on demand: make sure the first one is loaded, or the thumbnail goes without the footage.
     const pics = first.layers.filter((l) => l.visible && isPicture(l) && !assets.get(l.asset)).map((l) => (l as { asset: string }).asset);
     if (pics.length) await assets.ensure?.(pics);
@@ -62,10 +63,10 @@ export async function makeThumb(p: Project, assets: AssetCache): Promise<Blob | 
 }
 
 /** Draws a frame view's layers small onto g (k = thumbnail scale). Pictures not loaded yet are left out. */
-function paintLayers(g: OffscreenCanvasRenderingContext2D, view: Project, k: number, w: number, h: number, assets: AssetCache): void {
+export function paintLayers(g: OffscreenCanvasRenderingContext2D, view: Project, k: number, w: number, h: number, assets: AssetCache): void {
   let layerCanvas: OffscreenCanvas | null = null;
   for (const l of view.layers) {
-    if (!l.visible || l.opacity <= 0) continue;
+    if (!l.visible || l.opacity <= 0 || l.kind === 'sticker') continue; // stickers come expanded
     if (isPicture(l)) {
       const bmp = assets.get(l.asset);
       if (!bmp) continue;
@@ -99,6 +100,6 @@ export function frameThumb(p: Project, f: number, assets: AssetCache, longSide =
   g.fillStyle = p.background;
   g.fillRect(0, 0, w, h);
   g.imageSmoothingQuality = 'medium';
-  paintLayers(g, atFrame(p, f), k, w, h, assets);
+  paintLayers(g, expandStickers(atFrame(p, f), f / (p.anim?.fps ?? 8)), k, w, h, assets);
   return out;
 }
