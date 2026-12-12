@@ -350,14 +350,16 @@ export function brushPanel(brush: SettingsKey, s: BrushSettings, color: string, 
   root.appendChild(pv);
   if (brush === 'torn2') {
     // the second color can change while this is open: the sample and the inside swatches follow it
+    secondListener?.();
     const on = (e: Event) => {
-      if (!root.isConnected) { window.removeEventListener(SECOND_COLOR_EVENT, on); return; }
+      if (!root.isConnected) { secondListener?.(); return; }
       color2 = (e as CustomEvent<string>).detail;
       const next = preview(brush, s, sampleColor(color, cssVar('--bp-panel', '#ffffff'), cssVar('--bp-ink', '#3c2e5c')), pressure?.curve, undefined, undefined, color2) as HTMLCanvasElement & { redraw(): void };
       pv.replaceWith(next); pv = next;
       root.querySelector('.bp-inside')?.replaceWith(insideSection(s, color2, changed));
     };
     window.addEventListener(SECOND_COLOR_EVENT, on);
+    secondListener = () => { window.removeEventListener(SECOND_COLOR_EVENT, on); secondListener = null; };
   }
   const changed = () => { pv.redraw(); onChange(); };
 
@@ -403,6 +405,9 @@ function boilRows(s: BrushSettings, changed: () => void): HTMLElement {
   box.appendChild(strength.row);
   return box;
 }
+
+/** Removes the listener of the last two-tone settings panel built (only one is open at a time). */
+let secondListener: (() => void) | null = null;
 
 /** Merge: new strokes join overlapping ones of the same look (one shape, no darker overlaps, one torn outline). */
 function mergeSwitch(s: BrushSettings, changed: () => void): HTMLElement {

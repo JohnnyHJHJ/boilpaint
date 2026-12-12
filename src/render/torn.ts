@@ -105,17 +105,26 @@ function sweep(g: Ctx, members: StrokeItem[], cuts: EraseItem[][], ox: number, o
       g.beginPath();
       if (pts.length === 2) { g.arc(pts[0], pts[1], w / 2, 0, Math.PI * 2); g.fill(); }
       else if (m.closed) {
-        // a lasso piece: the loop's inside, pulled in by `shrink` (its edge is rubbed off by a line that wide)
-        g.moveTo(pts[0], pts[1]);
-        for (let k = 2; k + 1 < pts.length; k += 2) g.lineTo(pts[k], pts[k + 1]);
-        g.closePath();
-        g.fill('nonzero');
+        // a lasso piece: the loop's inside, pulled in by `shrink` (its edge rubbed off by a line that wide), worked out
+        // on its own so the rubbing doesn't eat members already swept
+        const W = g.canvas.width, H = g.canvas.height;
+        const c = can('torn-closed', W, H);
+        const cg = c.getContext('2d')!;
+        cg.setTransform(1, 0, 0, 1, -ox, -oy);
+        cg.fillStyle = cg.strokeStyle = '#fff';
+        cg.lineJoin = 'round';
+        cg.beginPath();
+        cg.moveTo(pts[0], pts[1]);
+        for (let k = 2; k + 1 < pts.length; k += 2) cg.lineTo(pts[k], pts[k + 1]);
+        cg.closePath();
+        cg.fill('nonzero');
         if (shrink > 0) {
-          g.globalCompositeOperation = 'destination-out';
-          g.lineWidth = shrink * 2;
-          g.stroke();
-          g.globalCompositeOperation = 'source-over';
+          cg.globalCompositeOperation = 'destination-out';
+          cg.lineWidth = shrink * 2;
+          cg.stroke();
         }
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.drawImage(c, 0, 0);
       } else {
         g.moveTo(pts[0], pts[1]);
         for (let k = 2; k + 1 < pts.length; k += 2) g.lineTo(pts[k], pts[k + 1]);

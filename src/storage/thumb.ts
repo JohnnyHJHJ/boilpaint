@@ -82,7 +82,10 @@ export function paintLayers(g: OffscreenCanvasRenderingContext2D, view: Project,
     }
     if (l.items.length === 0) continue;
     const ops = mergeLayout(l.items.map((it) => ({ ...it, transform: scaled(it.transform, k) })));
-    if (l.opacity >= 1) { for (const op of ops) drawOp(g, op, assets); continue; } // blends reach the layers below, as on the canvas
+    // Straight onto the picture (so a two-tone blend reaches the layers below, as on the canvas) only when nothing in
+    // the layer cuts: an eraser or an effect fill drawn there would cut the layers below and the paper too.
+    const cuts = l.items.some((it) => it.kind === 'erase' || (it.kind === 'fill' && it.effect));
+    if (l.opacity >= 1 && !cuts) { for (const op of ops) drawOp(g, op, assets); continue; }
     layerCanvas ??= new OffscreenCanvas(w, h);
     const lg = layerCanvas.getContext('2d')!;
     lg.setTransform(1, 0, 0, 1, 0, 0);

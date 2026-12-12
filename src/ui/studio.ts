@@ -195,7 +195,7 @@ export function buildStudio(host: StudioHost): Studio {
   let savedKey = '';
   function renderSaved(): void {
     const list = host.savedBrushes(), on = host.activeSaved();
-    const key = list.map((b) => `${b.id}:${b.brush}:${b.name}`).join('|') + '#' + on;
+    const key = list.map((b) => `${b.id}:${b.brush}:${b.name}`).join('|') + '#' + on + isBrush(host.tool());
     if (key === savedKey) return;
     savedKey = key;
     savedCol.replaceChildren();
@@ -203,7 +203,7 @@ export function buildStudio(host: StudioHost): Studio {
     for (const sb of list) {
       const b = iconButton(sb.brush, sb.name, 'bp-stool bp-saved');
       b.appendChild(el('span', 'bp-saved-tag', sb.name.replace(/^.*?(\d+)$/, '$1').slice(0, 3) || sb.name.slice(0, 2)));
-      b.classList.toggle('active', sb.id === on);
+      b.classList.toggle('active', sb.id === on && isBrush(host.tool()));
       b.addEventListener('click', () => host.useSaved(sb.id));
       savedCol.appendChild(b);
     }
@@ -311,7 +311,7 @@ export function buildStudio(host: StudioHost): Studio {
     const key = settingsKey();
     if (interacting) { pendingProp = true; return; }
     pendingProp = false;
-    const k = `${key}|${host.color()}|${host.color2()}|${host.activeSaved()}|${host.savedBrushes().length}`;
+    const k = `${key}|${host.color()}|${host.color2()}|${host.activeSaved()}|${host.savedBrushes().map((b) => b.name).join('|')}`;
     const size = key ? host.settings[key].size : -1;
     if (k === propKey && size === propSize) return;
     const keepOpen = !!propBox.querySelector('details.bp-press[open]') || !propBox.querySelector('details.bp-press');

@@ -60,18 +60,19 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 .bp-center { justify-content: center; }
 
 /* ---- frame stepper: under the canvas ---- */
-.bp-stepper {
+
+.bp-framestep {
   position: absolute; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 3px; z-index: 3;
   background: var(--bp-panel); border-radius: 999px; box-shadow: var(--bp-shadow), inset 0 0 0 1.5px var(--bp-line); opacity: 0.92;
 }
-.bp-stepper[hidden] { display: none; }
-.bp-step {
+.bp-framestep[hidden] { display: none; }
+.bp-framestep-btn {
   width: 44px; height: 36px; border: 0; border-radius: 999px; background: transparent; color: var(--bp-ink); cursor: pointer;
   font: inherit; font-size: 26px; font-weight: 700; line-height: 1; padding: 0 0 3px; touch-action: manipulation;
 }
-.bp-step:hover { background: var(--bp-field); }
-.bp-step:active { background: var(--bp-accent-soft); color: var(--bp-accent); }
-.bp-step-n { min-width: 54px; text-align: center; font-size: 14px; font-weight: 600; color: var(--bp-ink); font-variant-numeric: tabular-nums; }
+.bp-framestep-btn:hover { background: var(--bp-field); }
+.bp-framestep-btn:active { background: var(--bp-accent-soft); color: var(--bp-accent); }
+.bp-framestep-n { min-width: 54px; text-align: center; font-size: 14px; font-weight: 600; color: var(--bp-ink); font-variant-numeric: tabular-nums; }
 
 /* ---- tool rail ---- */
 .bp-rail {
