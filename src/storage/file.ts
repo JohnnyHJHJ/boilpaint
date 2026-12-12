@@ -1,9 +1,9 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import { newId } from '../model/project';
 import { referencedAssets } from '../model/assets';
-import { MAX_ANIM_FRAMES, sanitizeAnim } from '../model/anim';
+import { ANIM_FPS, MAX_ANIM_FRAMES, sanitizeAnim } from '../model/anim';
 import { DEFAULT_TIMING } from '../model/timing';
-import type { PaperType, Project } from '../model/types';
+import type { AnimFps, PaperType, Project } from '../model/types';
 import { PAPER_TYPES } from '../render/paper';
 
 const NOT_BOIL = 'Not a Boilpaint file';
@@ -39,7 +39,7 @@ function validLayer(l: unknown): boolean {
       && l.frames.length <= MAX_ANIM_FRAMES && l.frames.every((f) => typeof f === 'string');
   }
   if (l.kind === 'sticker') {
-    return typeof l.stickerId === 'string' && isNum(l.w) && isNum(l.h) && isNum(l.rev) && isNum(l.fps) && Number.isInteger(l.count)
+    return typeof l.stickerId === 'string' && isNum(l.w) && isNum(l.h) && isNum(l.rev) && ANIM_FPS.includes(l.fps as AnimFps) && Number.isInteger(l.count)
       && (l.count as number) >= 1 && (l.count as number) <= MAX_ANIM_FRAMES && Array.isArray(l.transform) && l.transform.length === 6
       && l.transform.every(isNum) && Array.isArray(l.layers) && l.layers.length <= 20
       && l.layers.every((x) => isObj(x) && (x.kind === 'drawing' || x.kind === 'image') && validLayer(x));

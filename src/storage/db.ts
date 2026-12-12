@@ -17,6 +17,10 @@ let dbp: Promise<IDBPDatabase<Schema>> | null = null;
 let handle: IDBPDatabase<Schema> | null = null;
 
 /** Opens (once) and caches the connection so writes can start their transaction synchronously. */
+let outdated: (() => void) | null = null;
+/** Called when a newer Boilpaint (another tab, or after a rollback) owns the storage: this page must reload. */
+export function onDbOutdated(cb: () => void): void { outdated = cb; }
+
 export function openDb(): Promise<IDBPDatabase<Schema>> {
   dbp ??= openDB<Schema>('boilpaint', 2, {
     upgrade(db, oldVersion) {
@@ -27,13 +31,13 @@ export function openDb(): Promise<IDBPDatabase<Schema>> {
       }
       if (oldVersion < 2) db.createObjectStore('stickers'); // drawings and their pictures stay as they are
     },
-    blocking() { handle?.close(); handle = null; dbp = null; }, // let a newer version upgrade instead of hanging
+    blocking() { handle?.close(); handle = null; dbp = null; outdated?.(); }, // let a newer version upgrade instead of hanging
     terminated() { handle = null; dbp = null; },
   }).then((db) => {
     handle = db;
     db.addEventListener('close', () => { handle = null; dbp = null; });
     return db;
-  }, (e) => { dbp = null; throw e; });
+  }, (e) => { dbp = null; if ((e as { name?: string })?.name === 'VersionError') outdated?.(); throw e; });
   return dbp;
 }
 

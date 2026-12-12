@@ -1,6 +1,6 @@
 import { newId } from '../model/project';
 import { layerHasContent } from '../model/anim';
-import { nextSticker, stickerAssets, stickerProject, type Sticker } from '../model/sticker';
+import { MAX_STICKER_PARTS, nextSticker, stickerAssets, stickerProject, type Sticker } from '../model/sticker';
 import type { Project } from '../model/types';
 import { decodeBitmap } from '../render/assets';
 import type { AssetCache } from '../render/brushes';
@@ -17,17 +17,29 @@ import { el } from './tools';
  * next time their drawing opens). `blobOf` gives the drawing's stored pictures; `cache` its decoded ones (thumbnail).
  * Returns null when there is nothing to make a sticker of.
  */
+export type StickerSave = { sticker: Sticker; again: boolean; missing: number } | 'empty' | 'too-big';
+
 export async function saveDrawingAsSticker(
   p: Project, blobOf: (id: string) => Blob | undefined, cache: AssetCache,
-): Promise<{ sticker: Sticker; again: boolean } | null> {
+): Promise<StickerSave> {
   const prev = await stickerFor(p.id);
   const s = nextSticker(prev, p, newId());
-  if (!s.layers.some(layerHasContent)) return null;
+  if (!s) return 'too-big';
+  if (!s.layers.some(layerHasContent)) return 'empty';
   const blobs = new Map<string, Blob>();
-  for (const id of stickerAssets(s)) { const b = blobOf(id); if (b) blobs.set(id, b); }
+  let missing = 0;
+  for (const id of stickerAssets(s)) { const b = blobOf(id); if (b) blobs.set(id, b); else missing++; }
   const thumb = await makeThumb(stickerProject(s), cache);
   await saveSticker(s, blobs, thumb);
-  return { sticker: s, again: !!prev };
+  return { sticker: s, again: !!prev, missing };
+}
+
+/** What to tell the person after a save. */
+export function stickerSaveMessage(r: StickerSave): string {
+  if (r === 'empty') return 'Draw something first';
+  if (r === 'too-big') return `A sticker holds up to ${MAX_STICKER_PARTS} layers: merge or hide some first`;
+  const done = r.again ? 'Sticker updated' : 'Saved as a sticker';
+  return r.missing ? `${done}, but ${r.missing} picture${r.missing > 1 ? 's were' : ' was'} missing` : done;
 }
 
 /** A sticker's pictures, stored and decoded. */

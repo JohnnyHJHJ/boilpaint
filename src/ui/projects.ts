@@ -1,5 +1,5 @@
 import { assetsToDecode } from '../model/assets';
-import { saveDrawingAsSticker } from './stickers';
+import { saveDrawingAsSticker, stickerSaveMessage } from './stickers';
 import { decodeBitmap } from '../render/assets';
 import { CANVAS_PRESETS, clampCanvasSize, closestPreset, matchCanvasSize } from '../model/presets';
 import { probeVideo } from '../media/video-decode';
@@ -299,7 +299,7 @@ export function openProjectsScreen(root: HTMLElement, deps: ProjectsDeps): { clo
       const { bitmaps } = await decodeBlobs(blobs, p);
       try {
         const r = await saveDrawingAsSticker(p, (id) => blobs.get(id), { get: (id) => bitmaps.get(id) });
-        say(!r ? 'Draw something first' : r.again ? 'Sticker updated' : 'Saved as a sticker');
+        say(stickerSaveMessage(r));
       } finally {
         for (const b of bitmaps.values()) b.close();
       }

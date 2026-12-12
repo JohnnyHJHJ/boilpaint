@@ -11,11 +11,41 @@ export interface Sticker {
 /** A newly placed sticker's long side fills this share of the canvas. */
 export const STICKER_FIT = 0.6;
 
-export function makeSticker(p: Project, id: string, rev: number): Sticker {
-  // Stickers placed in the drawing come along as their own layers (as they show at the start).
-  const layers = expandStickers(p, 0).layers.filter((l): l is StickerPart => l.visible && (l.kind === 'drawing' || l.kind === 'image'));
-  const count = layers.some((l) => l.kind === 'drawing' && l.frames) ? Math.max(1, p.anim?.count ?? 1) : 1;
-  return { id, name: p.name, rev, width: p.width, height: p.height, fps: p.anim?.fps ?? 8, count, layers, updatedAt: Date.now(), sourceId: p.id };
+/** Most pieces (drawing and picture layers) a sticker can hold, the same as a drawing's layer limit. */
+export const MAX_STICKER_PARTS = 20;
+const MAX_STICKER_FRAMES = 240;
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+
+/**
+ * Drawing p as a sticker, or null when it would hold more than MAX_STICKER_PARTS pieces. Stickers placed in it come
+ * along as their own pieces, still playing: the sticker's frames cover one loop of the drawing and of each of them
+ * (at the drawing's speed). A copy of this same sticker placed in the drawing is left out, so it never nests in itself.
+ */
+export function makeSticker(p: Project, id: string, rev: number): Sticker | null {
+  const own = p.layers.filter((l) => !(l.kind === 'sticker' && l.stickerId === id));
+  const ownAnim = p.anim && own.some((l) => l.kind === 'drawing' && l.frames) ? Math.max(1, p.anim.count) : 1;
+  const nested = own.filter((l): l is StickerLayer => l.kind === 'sticker' && l.visible && l.count > 1);
+  const fps: AnimFps = p.anim?.fps ?? (nested.length ? (Math.max(...nested.map((l) => l.fps)) as AnimFps) : 8);
+  let n = ownAnim;
+  for (const l of nested) {
+    const loop = Math.max(1, Math.round((l.count * fps) / l.fps));
+    n = Math.min(MAX_STICKER_FRAMES, (n * loop) / gcd(n, loop));
+  }
+  const keep = (l: Layer): l is StickerPart => l.visible && (l.kind === 'drawing' || l.kind === 'image');
+  const views = Array.from({ length: n }, (_, f) => {
+    const layers = own.map((l) => (l.kind === 'drawing' && l.frames ? { ...l, items: l.frames[f % ownAnim] ?? [] } : l));
+    return expandStickers({ ...p, layers }, f / fps).layers.filter(keep);
+  });
+  const base = views[0];
+  if (base.length > MAX_STICKER_PARTS) return null;
+  const layers = base.map((l, i): StickerPart => {
+    if (l.kind !== 'drawing') return l;
+    const per = views.map((v) => (v[i] as DrawingLayer).items);
+    const { frames: _f, ...rest } = l;
+    return per.every((x) => x === per[0]) ? { ...rest, items: per[0] } : { ...rest, items: [], frames: per };
+  });
+  const count = layers.some((l) => l.kind === 'drawing' && l.frames) ? n : 1;
+  return { id, name: p.name, rev, width: p.width, height: p.height, fps, count, layers, updatedAt: Date.now(), sourceId: p.id };
 }
 
 /** Every picture and fill mask a sticker needs. */
@@ -32,6 +62,11 @@ export function placeSticker(p: Project, s: Sticker, layerId: string): Project {
   };
   return { ...p, layers: [...p.layers, layer], activeLayerId: layerId };
 }
+
+/** Most pieces a drawing renders (each sticker counts as its pieces): every piece keeps canvas-sized rasters. */
+export const MAX_PIECES = 60;
+export const renderedPieces = (p: Project): number => p.layers.reduce((n, l) => n + (l.kind === 'sticker' ? l.layers.length : 1), 0);
+export const canPlaceSticker = (p: Project, s: Sticker): boolean => renderedPieces(p) + s.layers.length <= MAX_PIECES;
 
 /** The library sticker saved again: new content, same place, size, opacity and name slot. */
 export function refreshSticker(l: StickerLayer, s: Sticker): StickerLayer {
@@ -95,7 +130,7 @@ export function stickerProject(s: Sticker): Project {
 }
 
 /** The library sticker for drawing p: the one it made before (same id, next version) or a new one. */
-export function nextSticker(prev: Sticker | null, p: Project, newId: string): Sticker {
+export function nextSticker(prev: Sticker | null, p: Project, newId: string): Sticker | null {
   return makeSticker(p, prev?.id ?? newId, (prev?.rev ?? 0) + 1);
 }
 
