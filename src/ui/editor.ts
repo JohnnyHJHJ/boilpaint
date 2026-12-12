@@ -225,6 +225,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let animView = safeStorage()?.getItem(ANIMVIEW_KEY) === '1';
   const thumbs = new Map<number, { sig: unknown[]; canvas: OffscreenCanvas }>();
   let frameClip: FrameClip | null = null;
+  let thumbTimer = 0; // frame pictures waiting to be drawn (declared up here: refreshFrames runs during setup)
+  let lastInkAt = 0;
   const timeline = buildTimeline({
     count: () => frameCount(full),
     current: () => cur,
@@ -465,8 +467,6 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   animViewBtn.addEventListener('click', () => setAnimView(true));
 
   // Frame pictures for the timeline: drawn small with Canvas 2D, a few at a time, only while drawing has paused.
-  let thumbTimer = 0;
-  let lastInkAt = 0;
   function scheduleThumbs(delay = 250): void {
     if (!animView || closed || thumbTimer) return;
     thumbTimer = window.setTimeout(pumpThumbs, delay);

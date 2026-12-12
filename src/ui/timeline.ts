@@ -184,8 +184,8 @@ export function buildTimeline(host: TimelineHost): Timeline {
   ruler.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     scrub = e.pointerId;
-    ruler.setPointerCapture(e.pointerId);
     scrubAt(e.clientX);
+    try { ruler.setPointerCapture(e.pointerId); } catch { /* still scrubs while over the ruler */ }
   });
   ruler.addEventListener('pointermove', (e) => { if (e.pointerId === scrub) scrubAt(e.clientX); });
   const endScrub = (e: PointerEvent) => { if (e.pointerId === scrub) scrub = null; };
