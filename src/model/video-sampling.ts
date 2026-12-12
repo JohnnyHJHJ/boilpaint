@@ -27,7 +27,8 @@ export function sampleSize(w: number, h: number, rotation: 0 | 90 | 180 | 270, c
   mode: PlaceMode = 'original'): [number, number] {
   const [dw, dh] = rotation === 90 || rotation === 270 ? [h, w] : [w, h];
   if (mode === 'original') return fitImageSize(dw, dh, canvasW, canvasH);
-  const k = Math.min(1, placeSize(dw, dh, canvasW, canvasH, mode).w / dw);
+  // Capped at the canvas's long side: a Fill picture is mostly off the canvas, so more pixels only cost memory.
+  const k = Math.min(1, placeSize(dw, dh, canvasW, canvasH, mode).w / dw, Math.max(canvasW, canvasH) / Math.max(dw, dh));
   return [Math.round(dw * k), Math.round(dh * k)];
 }
 
