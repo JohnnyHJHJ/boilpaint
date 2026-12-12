@@ -1,3 +1,4 @@
+import { cssVar } from './theme';
 import { CURVE_PRESETS, applyCurve, validCurve, type PressureCurve } from '../model/pressure';
 import { el } from './tools';
 
@@ -46,7 +47,7 @@ export function curveEditor(host: CurveHost, onChange: () => void): HTMLElement 
     g.setLineDash([4, 4]); g.strokeStyle = 'rgba(43,40,64,0.25)';
     g.beginPath(); g.moveTo(0, H); g.lineTo(W, 0); g.stroke();
     g.setLineDash([]);
-    g.strokeStyle = '#7a5cff'; g.lineWidth = 2.5; g.lineCap = 'round';
+    g.strokeStyle = cssVar('--bp-accent', '#8a6cc4'); g.lineWidth = 2.5; g.lineCap = 'round';
     g.beginPath();
     for (let i = 0; i <= 48; i++) {
       const x = i / 48, y = applyCurve(c, x);

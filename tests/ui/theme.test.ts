@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { SCHEMES, SCHEME_IDS, THEME_KEY, applyScheme, contrast, loadScheme, saveScheme, schemeVars } from '../../src/ui/theme';
+import { SCHEMES, SCHEME_IDS, THEME_KEY, applyScheme, contrast, cssVar, loadScheme, saveScheme, schemeVars } from '../../src/ui/theme';
 
 const get = (v: string | null) => ({ getItem: (k: string) => (k === THEME_KEY ? v : null) });
 const VARS = ['--bp-bg', '--bp-dot', '--bp-panel', '--bp-line', '--bp-line2', '--bp-ink', '--bp-soft', '--bp-accent', '--bp-accent-soft', '--bp-on-accent'];
@@ -53,4 +53,8 @@ describe('contrast', () => {
       expect(contrast('#ffffff', s.accent), `${id} white/accent`).toBeGreaterThanOrEqual(3);
     }
   });
+});
+
+describe('cssVar', () => {
+  test('returns the fallback without a page', () => expect(cssVar('--bp-accent', '#8a6cc4')).toBe('#8a6cc4'));
 });

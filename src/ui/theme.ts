@@ -60,3 +60,9 @@ export function contrast(a: string, b: string): number {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 }
+
+/** The current value of a theme variable, for things drawn on a canvas; `fallback` without a page or when unset. */
+export function cssVar(name: string, fallback: string): string {
+  if (typeof document === 'undefined' || typeof getComputedStyle === 'undefined') return fallback;
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+}
