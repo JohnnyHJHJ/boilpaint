@@ -3,9 +3,10 @@ import type { BoilType, BrushId } from '../model/types';
 import { colorSetView } from './palette-panel';
 import { ICONS } from './icons';
 import type { StudioHost } from './studio';
+import { cssVar } from './theme';
 import {
   BOIL_LABELS, BOIL_TYPES, BRUSHES, BRUSH_LABELS, DRAWING_BRUSHES, MAX_STRENGTH, MIXED_BRUSHES, NO_PRESSURE_BRUSHES, SHAPE_LABELS,
-  clampSize, el, groupOf, iconButton, isBrush,
+  RepaintGate, brushTile, clampSize, el, groupOf, iconButton, isBrush,
   sizeToSlider, sliderToSize, toolLabel, type SettingsKey, type ShapeKind, type ToolId,
 } from './tools';
 
@@ -46,8 +47,18 @@ export function buildCompact(host: CompactHost): Compact {
   }
   // Which mixed-media brush: shown while one is in use.
   const mixedRow = el('div', 'bp-c-kinds bp-c-brushes');
+  /** Tiny sample strokes (no names: the tooltip has them); redrawn when the color or theme changes. */
+  const mini = (b: BrushId) => {
+    const c = brushTile(b, host.settings[b], host.color(), { curve: host.curve.curve, w: 40, h: 18, name: false });
+    c.classList.add('bp-c-mini');
+    return c;
+  };
+  const repaint = (c: HTMLButtonElement) => {
+    const b = c.dataset.brush as BrushId;
+    c.replaceChildren(...brushTile(b, host.settings[b], host.color(), { curve: host.curve.curve, w: 40, h: 18, name: false }).childNodes);
+  };
   const mixedBtns = MIXED_BRUSHES.map((b) => {
-    const c = iconButton(b, BRUSH_LABELS[b], 'bp-c-mini');
+    const c = mini(b);
     c.addEventListener('click', () => host.setTool(b));
     mixedRow.appendChild(c);
     return [b, c] as const;
@@ -73,7 +84,7 @@ export function buildCompact(host: CompactHost): Compact {
   });
   const brushRow = el('div', 'bp-c-kinds bp-c-brushes'); // which brush fills and shapes borrow
   const brushBtns = BRUSHES.map((b) => {
-    const c = iconButton(b, BRUSH_LABELS[b], 'bp-c-mini');
+    const c = mini(b);
     c.addEventListener('click', () => host.setBrushKeepTool(b));
     brushRow.appendChild(c);
     return [b, c] as const;
@@ -171,6 +182,7 @@ export function buildCompact(host: CompactHost): Compact {
     for (const [s, c] of lassoBtns) c.classList.toggle('on', s === host.lassoLook());
     brushRow.hidden = !borrows;
     for (const [b, c] of brushBtns) c.classList.toggle('active', b === host.lastBrush());
+    paintRows();
     const st = k ? host.settings[k] : null;
     const isEraser = k === 'eraser';
     title.textContent = !k ? toolLabel(t) : isEraser ? 'Eraser' : borrows ? `${toolLabel(t)} · ${BRUSH_LABELS[k as BrushId]}` : BRUSH_LABELS[k as BrushId];
@@ -197,8 +209,16 @@ export function buildCompact(host: CompactHost): Compact {
   }
 
   const refreshTool = show;
+  /** Redraw a row's samples only when it is showing and the color or scheme changed since its last paint. */
+  const mixedGate = new RepaintGate(), brushGate = new RepaintGate();
+  function paintRows(): void {
+    const k = `${host.color()}|${cssVar('--bp-panel', '')}`;
+    if (!mixedRow.hidden && mixedGate.changed(k)) for (const [, c] of mixedBtns) repaint(c);
+    if (!brushRow.hidden && brushGate.changed(k)) for (const [, c] of brushBtns) repaint(c);
+  }
   function refreshColor(): void {
     current.style.background = host.color();
+    paintRows();
     sets.mark();
   }
   refreshTool();

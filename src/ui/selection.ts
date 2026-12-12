@@ -1,3 +1,4 @@
+import { cssVar } from './theme';
 import { apply, aroundPoint, itemBounds, mul } from '../model/geometry';
 import { IDENTITY, type DrawItem, type PictureLayer, type Mat2D } from '../model/types';
 import { drawItem, type AssetCache } from '../render/brushes';
@@ -196,8 +197,11 @@ export class SelectionOverlay {
         if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
       ctx.closePath();
-      ctx.fillStyle = 'rgba(122, 92, 240, 0.08)';
+      ctx.save();
+      ctx.fillStyle = cssVar('--bp-accent', '#8266b8');
+      ctx.globalAlpha *= 0.08;
       ctx.fill();
+      ctx.restore();
       this.dashed(ctx, dpr);
     }
   }
@@ -235,10 +239,10 @@ export class SelectionOverlay {
       ctx.fillStyle = fill;
       ctx.fill();
       ctx.lineWidth = 2.5 * dpr;
-      ctx.strokeStyle = '#7a5cf0';
+      ctx.strokeStyle = cssVar('--bp-accent', '#8266b8');
       ctx.stroke();
     };
     for (const p of sq) dot(p, 9, '#fff');
-    dot(knob, 10, '#ece7ff');
+    dot(knob, 10, cssVar('--bp-accent-soft', '#ece4f8'));
   }
 }

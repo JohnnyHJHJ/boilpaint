@@ -1,4 +1,8 @@
 import { layerHasContent } from './model/anim';
+import '@fontsource/fredoka/latin-400.css';
+import '@fontsource/fredoka/latin-500.css';
+import '@fontsource/fredoka/latin-600.css';
+import '@fontsource/pixelify-sans/latin-500.css';
 import './ui/style.css';
 import type { Project } from './model/types';
 import { Autosaver, deleteAssetsExcept, deleteProject, getAssets, loadProject, openDb, putAsset, requestPersistence, saveProject } from './storage/db';
@@ -11,6 +15,9 @@ import { openEditor, type EditorAssets, type EditorDeps } from './ui/editor';
 import { button, fileName, modal, openProjectsScreen } from './ui/projects';
 import { saveOrShare } from './ui/share';
 import { el } from './ui/tools';
+import { applyScheme, loadScheme } from './ui/theme';
+
+applyScheme(document.documentElement, loadScheme()); // before any screen is built, so the home screen is themed too
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 const BANNER_TEXT = "Can't save — storage is full or blocked. Save a .boil file to keep your work.";

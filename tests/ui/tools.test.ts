@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { hexToRgb, hsvToRgb, pushRecent, rgbToHex, rgbToHsv } from '../../src/ui/palette-panel';
-import { DEFAULT_SETTINGS, SETTINGS_KEY, loadSettings, sizeToSlider, sliderToSize } from '../../src/ui/tools';
+import { DEFAULT_SETTINGS, SETTINGS_KEY, loadSettings, RepaintGate, sampleColor, sizeToSlider, sliderToSize } from '../../src/ui/tools';
 
 const mem = (v: string | null) => ({ getItem: (k: string) => (k === SETTINGS_KEY ? v : null) });
 
@@ -63,5 +63,27 @@ describe('colors', () => {
     for (let i = 0; i < 10; i++) list = pushRecent(list, '#00000' + i);
     expect(list).toHaveLength(8);
     expect(list[0]).toBe('#000009');
+  });
+});
+
+describe('sampleColor', () => {
+  test('keeps a visible color', () => expect(sampleColor('#d85a30', '#f7f3fb', '#3c2e5c')).toBe('#d85a30'));
+  test('swaps white for ink on a light tile', () => expect(sampleColor('#ffffff', '#f7f3fb', '#3c2e5c')).toBe('#3c2e5c'));
+  test('swaps a near-panel color', () => expect(sampleColor('#f2eef8', '#f7f3fb', '#3c2e5c')).toBe('#3c2e5c'));
+  test('keeps yellow', () => expect(sampleColor('#ffd23f', '#f7f3fb', '#3c2e5c')).toBe('#ffd23f'));
+});
+
+describe('RepaintGate', () => {
+  test('says repaint only when the key changes', () => {
+    const g = new RepaintGate();
+    expect(g.changed('a')).toBe(true);
+    expect(g.changed('a')).toBe(false);
+    expect(g.changed('b')).toBe(true);
+  });
+  test('reset forces the next repaint', () => {
+    const g = new RepaintGate();
+    g.changed('a');
+    g.reset();
+    expect(g.changed('a')).toBe(true);
   });
 });

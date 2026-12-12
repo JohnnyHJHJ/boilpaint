@@ -19,7 +19,7 @@
   | id | bg | dot | panel | line | line2 | ink | mute | accent | accentSoft |
   |---|---|---|---|---|---|---|---|---|---|
   | plum | #e2d8f3 | #cdbdeb | #f7f3fb | #d6c8ee | #8a75b5 | #3c2e5c | #6a5c8a | #8a6cc4 | #ece4f8 |
-  | apricot | #f6dcc4 | #eac3a2 | #fff6ec | #ecd0b4 | #b47a4e | #5a3a22 | #87603f | #d9824a | #fbe6d2 |
+  | apricot | #f6dcc4 | #eac3a2 | #fff6ec | #ecd0b4 | #b47a4e | #5a3a22 | #87603f | #c8743c | #fbe6d2 |
   | sky | #cfe2f1 | #b4cfe6 | #f3f8fc | #c4d8ea | #5f86aa | #27445e | #4a6a88 | #4f8fc4 | #dcebf7 |
   | rose | #f3d6dc | #e8bcc6 | #fdf4f6 | #ecc8d0 | #a8667a | #5a2a38 | #8a4f60 | #c9607e | #f8e1e7 |
 
