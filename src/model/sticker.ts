@@ -12,7 +12,8 @@ export interface Sticker {
 export const STICKER_FIT = 0.6;
 
 export function makeSticker(p: Project, id: string, rev: number): Sticker {
-  const layers = p.layers.filter((l): l is StickerPart => l.visible && (l.kind === 'drawing' || l.kind === 'image'));
+  // Stickers placed in the drawing come along as their own layers (as they show at the start).
+  const layers = expandStickers(p, 0).layers.filter((l): l is StickerPart => l.visible && (l.kind === 'drawing' || l.kind === 'image'));
   const count = layers.some((l) => l.kind === 'drawing' && l.frames) ? Math.max(1, p.anim?.count ?? 1) : 1;
   return { id, name: p.name, rev, width: p.width, height: p.height, fps: p.anim?.fps ?? 8, count, layers, updatedAt: Date.now(), sourceId: p.id };
 }
@@ -81,4 +82,32 @@ export function stickerKeyAt(p: Project, t: number): string {
 /** One loop of each animated sticker, in 24 fps video frames. Pure. */
 export function stickerLoops(p: Project): number[] {
   return p.layers.flatMap((l) => (l.kind === 'sticker' && l.count > 1 ? [Math.max(1, Math.round((l.count * 24) / l.fps))] : []));
+}
+
+/** The sticker as a drawing of its own on a see-through background (for PNG / GIF export). */
+export function stickerProject(s: Sticker): Project {
+  const now = Date.now();
+  return {
+    id: `sticker-${s.id}`, name: s.name, width: s.width, height: s.height, background: 'transparent',
+    timing: { hold: 2, frames: 4 }, layers: s.layers, activeLayerId: s.layers[0]?.id ?? '', createdAt: now, updatedAt: now,
+    anim: s.count > 1 ? { count: s.count, fps: s.fps, onion: false } : undefined,
+  };
+}
+
+/** The library sticker for drawing p: the one it made before (same id, next version) or a new one. */
+export function nextSticker(prev: Sticker | null, p: Project, newId: string): Sticker {
+  return makeSticker(p, prev?.id ?? newId, (prev?.rev ?? 0) + 1);
+}
+
+/** Placed stickers whose library version is newer get the new content (in place). Unchanged: the same project. */
+export function updatePlaced(p: Project, library: Map<string, Sticker>): Project {
+  let changed = false;
+  const layers = p.layers.map((l) => {
+    if (l.kind !== 'sticker') return l;
+    const s = library.get(l.stickerId);
+    if (!s || s.rev <= l.rev) return l;
+    changed = true;
+    return refreshSticker(l, s);
+  });
+  return changed ? { ...p, layers } : p;
 }

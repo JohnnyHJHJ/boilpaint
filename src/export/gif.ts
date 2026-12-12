@@ -52,7 +52,8 @@ const abortError = () => new DOMException('Export cancelled', 'AbortError');
 const nextTask = () => new Promise<void>((r) => setTimeout(r, 0));
 
 /** One full loop as an endlessly looping GIF, sharing one palette (so colors don't flicker). Rejects with AbortError on abort. */
-export async function exportGif(p: Project, assets: AssetCache, onProgress: (f: number) => void, signal: AbortSignal): Promise<Blob> {
+export async function exportGif(p: Project, assets: AssetCache, onProgress: (f: number) => void, signal: AbortSignal, opts: { transparent?: boolean } = {}): Promise<Blob> {
+  const clear = !!opts.transparent; // see-through: one palette entry stays fully transparent
   if (signal.aborted) throw abortError();
   const images = gifImages(p);
   if (images.length > GIF_MAX_IMAGES) throw new Error('GIF too long');
@@ -60,7 +61,7 @@ export async function exportGif(p: Project, assets: AssetCache, onProgress: (f: 
   await assets.ensure?.(videoAssetsAt(p, 0));
   const { gl, comp } = exportCompositor(p, assets);
   const out = new OffscreenCanvas(w, h);
-  const ctx = out.getContext('2d', { willReadFrequently: true, alpha: false })!;
+  const ctx = out.getContext('2d', { willReadFrequently: true, alpha: clear })!;
   ctx.imageSmoothingQuality = 'high';
   const cache = new Map<string, Uint8ClampedArray>(); // cel × boil -> pixels, least recently used first
   const keep = Math.max(2, Math.floor(KEEP_BYTES / (w * h * 4)));
@@ -73,8 +74,8 @@ export async function exportGif(p: Project, assets: AssetCache, onProgress: (f: 
     comp.render(boil, null, { cel, sheet: true });
     if (comp.isLost()) throw new ContextLostError();
     const bmp = gl.transferToImageBitmap();
-    ctx.fillStyle = p.background;
-    ctx.fillRect(0, 0, w, h);
+    if (clear) ctx.clearRect(0, 0, w, h);
+    else { ctx.fillStyle = p.background; ctx.fillRect(0, 0, w, h); }
     ctx.drawImage(bmp, 0, 0, w, h);
     bmp.close();
     const px = ctx.getImageData(0, 0, w, h).data;
@@ -90,19 +91,24 @@ export async function exportGif(p: Project, assets: AssetCache, onProgress: (f: 
     let n = 0;
     for (const i of picks) {
       const px = await pixelsOf(images[i]);
-      for (let k = 0; k < w * h; k += per) { const o = k * 4; sample[n++] = px[o]; sample[n++] = px[o + 1]; sample[n++] = px[o + 2]; sample[n++] = 255; }
+      for (let k = 0; k < w * h; k += per) { const o = k * 4; sample[n++] = px[o]; sample[n++] = px[o + 1]; sample[n++] = px[o + 2]; sample[n++] = clear ? px[o + 3] : 255; }
       if (signal.aborted) throw abortError();
       await nextTask();
     }
-    const palette = quantize(sample.subarray(0, n), 256, { format: 'rgb565' });
+    const fmt = clear ? 'rgba4444' : 'rgb565';
+    const palette = quantize(sample.subarray(0, n), 256, clear ? { format: fmt, oneBitAlpha: true } : { format: fmt });
+    const clearIndex = clear ? palette.findIndex((c) => c[3] === 0) : -1; // -1: nothing see-through after all
     onProgress(0.1);
 
     const enc = GIFEncoder();
     for (let i = 0; i < images.length; i++) {
       if (signal.aborted) throw abortError();
       const im = images[i];
-      const index = applyPalette(await pixelsOf(im), palette, 'rgb565');
-      enc.writeFrame(index, w, h, { palette: i === 0 ? palette : undefined, delay: im.delay * 10, repeat: 0 });
+      const index = applyPalette(await pixelsOf(im), palette, fmt);
+      enc.writeFrame(index, w, h, {
+        palette: i === 0 ? palette : undefined, delay: im.delay * 10, repeat: 0,
+        ...(clearIndex >= 0 ? { transparent: true, transparentIndex: clearIndex, dispose: 2 } : {}),
+      });
       onProgress(0.1 + ((i + 1) / images.length) * 0.9);
       await nextTask();
     }

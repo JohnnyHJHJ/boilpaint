@@ -112,3 +112,32 @@ describe('exports with animated stickers', () => {
     expect([0, 4, 8, 12].map((v) => stickerKeyAt(scene(), v / 24))).toEqual(['0,', '1,', '2,', '0,']);
   });
 });
+
+import { stickerProject, nextSticker, updatePlaced } from '../../src/model/sticker';
+
+describe('sticker helpers', () => {
+  test('a sticker as a see-through drawing, for exporting it', () => {
+    const q = stickerProject(makeSticker(animated(), 's2', 1));
+    expect(q.background).toBe('transparent');
+    expect(q.anim?.count).toBe(3);
+    expect(q.anim?.fps).toBe(6);
+    expect(q.layers.length).toBe(1);
+    expect(stickerProject(makeSticker(source(), 's1', 1)).anim).toBeUndefined();
+  });
+  test('saving a drawing again keeps its sticker id and counts the version up', () => {
+    const first = nextSticker(null, source(), 'new1');
+    expect([first.id, first.rev]).toEqual(['new1', 1]);
+    const again = nextSticker(first, source(), 'new2');
+    expect([again.id, again.rev]).toEqual(['new1', 2]);
+  });
+  test('opening a drawing brings placed stickers up to the library version', () => {
+    const lib = makeSticker(source(), 's1', 1);
+    const q = placeSticker(createProject({ name: 'x', width: 400, height: 200, background: '#fff' }), lib, 'L');
+    expect(updatePlaced(q, new Map())).toBe(q);
+    expect(updatePlaced(q, new Map([['s1', lib]]))).toBe(q); // same version: nothing to do
+    const newer = { ...makeSticker(animated(), 's1', 2) };
+    const u = updatePlaced(q, new Map([['s1', newer]]));
+    expect((u.layers[1] as StickerLayer).rev).toBe(2);
+    expect((u.layers[1] as StickerLayer).transform).toEqual((q.layers[1] as StickerLayer).transform);
+  });
+});
