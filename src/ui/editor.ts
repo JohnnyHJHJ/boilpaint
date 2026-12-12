@@ -4,7 +4,7 @@ import { FingerHold, FINGER_HOLD_MS, FINGER_HOLD_SLOP_PX } from '../input/finger
 import { floodFill, growFill } from '../model/flood';
 import { History } from '../model/history';
 import { mul, pointsBox } from '../model/geometry';
-import { addImageLayer, appendItem, getLayer, newId, removeItems, updateLayer } from '../model/project';
+import { addImageLayer, appendItem, getLayer, moveLayer, newId, removeItems, updateLayer } from '../model/project';
 import { lassoSelect, transformItems } from '../model/select';
 import { boilFrameAt } from '../model/timing';
 import {
@@ -55,10 +55,10 @@ export interface EditorDeps {
   assets: EditorAssets;
   onChange(p: Project): void;
   onBack(): void;
-  /** A clip to import as soon as the editor opens (a new drawing made from a video). */
-  startVideo?: Blob;
+  /** A video or photo to import as soon as the editor opens (a new drawing made for it). */
+  startFile?: Blob;
   /** The start clip's import was cancelled and the new drawing is still empty: it can be removed. */
-  onStartVideoDropped?(): void;
+  onStartFileDropped?(): void;
 }
 
 const TOOL_KEY = 'boilpaint.tool.v1';
@@ -1063,10 +1063,21 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     commitFull(addVideoLayer(full, res.layer, res.fps));
     return true;
   }
-  if (deps.startVideo) {
-    const v = deps.startVideo;
-    // A new drawing made for this clip goes away again if the import is cancelled and nothing was drawn.
-    queueMicrotask(() => void importVideo(v).then((ok) => { if (!ok && !closed && !full.layers.some(layerHasContent)) deps.onStartVideoDropped?.(); }));
+  /** A new drawing made for a photo: the picture goes under the drawing layer, which stays the one you draw on. */
+  async function importStartPicture(f: Blob): Promise<boolean> {
+    let layer;
+    try { layer = await openImageImport(f, p, deps.assets); } catch (err) { console.error('import failed', err); say('That picture did not open'); return false; }
+    if (!layer || closed) return false;
+    const drawId = p.activeLayerId;
+    const added = addImageLayer(p, layer);
+    commitProject({ ...moveLayer(added, added.activeLayerId, 0), activeLayerId: drawId });
+    return true;
+  }
+  if (deps.startFile) {
+    const v = deps.startFile;
+    // A new drawing made for this file goes away again if the import is cancelled and nothing was drawn.
+    const start = isVideoFile(v as File) ? importVideo : importStartPicture;
+    queueMicrotask(() => void start(v).then((ok) => { if (!ok && !closed && !full.layers.some(layerHasContent)) deps.onStartFileDropped?.(); }));
   }
   if (import.meta.env.DEV) (window as unknown as { __bpImport?: (f: Blob) => Promise<void> }).__bpImport = importFile; // browser tests
   imageBtn.addEventListener('click', () => {

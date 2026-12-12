@@ -116,7 +116,7 @@ function confirmUnsaved(save: () => void, discard: () => void): void {
   box.appendChild(actions);
 }
 
-async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: Map<string, ImageBitmap>, startVideo?: Blob): Promise<void> {
+async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: Map<string, ImageBitmap>, startFile?: Blob): Promise<void> {
   await session?.close();
   screen?.close();
   screen = null;
@@ -209,8 +209,8 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
 
   const opts: EditorDeps = {
     assets,
-    startVideo,
-    onStartVideoDropped: () => {
+    startFile,
+    onStartFileDropped: () => {
       const id = latest.id;
       void end().then(async () => {
         session = null;
