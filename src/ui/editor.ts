@@ -434,6 +434,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     overlayDirty = true;
     dirty = true; // back to the straight sheet
     if (full.layers.some((l) => l.kind === 'sticker')) pushGL(); // stickers back to the shown frame's moment
+    syncSelect(); // a picture or sticker gets its move box back
     refreshFrames();
     refreshLayers();
   }
@@ -1485,6 +1486,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (dismissPress) return;
     const layer = getLayer(p, p.activeLayerId);
     if (!layer) return;
+    if (!sel.active && isPlaced(layer)) syncSelect(); // the box went away (e.g. during playback): a tap brings it back
     if (sel.active) {
       const h = sel.hit(x, y);
       if (h) { sel.startDrag(h, x, y); live = { kind: 'seldrag' }; return; }
