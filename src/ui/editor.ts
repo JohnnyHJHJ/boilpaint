@@ -17,7 +17,7 @@ import { openVideoImport } from './import-video';
 import { isVideoFile } from '../model/video-sampling';
 import { setScan } from '../model/scan';
 import {
-  IDENTITY, isPicture, type BrushId, type PaperType, type DrawingLayer, type DrawItem, type EraseItem, type FillEffect, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
+  IDENTITY, isPicture, type BrushId, type PaperType, type DrawingLayer, type DrawItem, type EraseItem, type FillEffect, type ImageLayer, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
 } from '../model/types';
 import { decodeBitmap } from '../render/assets';
 import { drawItem, type AssetCache } from '../render/brushes';
@@ -34,6 +34,7 @@ import { LiveStroke } from './live-stroke';
 import { openExportDialog } from './export-dialog';
 import { Popover } from './popover';
 import { SelectionOverlay } from './selection';
+import { imageEraseMatrix } from '../model/image-erase';
 import { SCHEMES, SCHEME_IDS, SCHEME_LABELS, applyScheme, loadScheme, saveScheme, type SchemeId } from './theme';
 import { alphaFactor, loadCurve, saveCurve, sizeFactor, type PressureCurve } from '../model/pressure';
 import { PAPER_LABELS, PAPER_TYPES, paperTile } from '../render/paper';
@@ -1106,6 +1107,38 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   window.addEventListener('keydown', onKey);
 
   // ---------- drawing ----------
+  /** The active layer when it is a picture (not a video): the eraser works on it too. */
+  function activeImageLayer(): ImageLayer | null {
+    const l = getLayer(p, p.activeLayerId);
+    return l && l.kind === 'image' ? l : null;
+  }
+
+  /** Cuts an eraser stroke out of a picture layer: the layer gets a new PNG, so undo brings the old one back. */
+  async function eraseImage(layerId: string, erase: EraseItem): Promise<void> {
+    const layer = getLayer(p, layerId);
+    if (!layer || layer.kind !== 'image') return;
+    const bmp = deps.assets.get(layer.asset);
+    if (!bmp) { say('That picture is still loading'); return; }
+    try {
+      const c = new OffscreenCanvas(bmp.width, bmp.height);
+      const g = c.getContext('2d')!;
+      g.drawImage(bmp, 0, 0);
+      drawItem(g, { ...erase, transform: imageEraseMatrix(layer.transform, layer.w, layer.h, bmp.width, bmp.height) }, deps.assets);
+      const blob = await c.convertToBlob({ type: 'image/png' });
+      const next = await decodeBitmap(blob);
+      if (closed) return;
+      const now = getLayer(p, layerId);
+      if (!now || now.kind !== 'image' || now.asset !== layer.asset) return; // changed meanwhile: drop this cut
+      const id = newId();
+      deps.assets.put(id, next);
+      deps.assets.putBlob?.(id, blob);
+      commitProject(updateLayer(p, layerId, { asset: id }));
+    } catch (err) {
+      console.error('picture erase failed', err);
+      say('That erase did not work');
+    }
+  }
+
   function activeDrawingLayer() {
     const l = getLayer(p, p.activeLayerId);
     return l && l.kind === 'drawing' ? l : null;
@@ -1128,7 +1161,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     popover.close();
     if (tool === 'select') { startSelectPress(x, y); overlayDirty = true; return; }
     const drawing = route === 'erase' || isBrush(tool) || tool === 'shape' || tool === 'fill' || tool === 'lasso';
-    if (drawing && !activeDrawingLayer()) { say('Pick a drawing layer to draw'); return; }
+    if (drawing && !activeDrawingLayer() && !(route === 'erase' && activeImageLayer())) { say('Pick a drawing layer to draw'); return; }
     if (route === 'erase') {
       const item: EraseItem = { id: newId(), kind: 'erase', size: settings.eraser.size, points: [r2(x), r2(y)], transform: IDENTITY };
       // Preview the eraser as background-colored ink sharing the item's points; the real cut happens on lift.
@@ -1255,6 +1288,11 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const layer = activeDrawingLayer();
     if (l.kind === 'pick') {
       if (toolBeforePick) setTool(toolBeforePick);
+      return;
+    }
+    if (l.kind === 'erase' && !layer) {
+      const img = activeImageLayer();
+      if (img && l.item.points.length >= 2 && !(dismissPress && isTap(l.item))) void eraseImage(img.id, l.item);
       return;
     }
     if (!layer) return;
