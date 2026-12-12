@@ -22,14 +22,14 @@ describe('brush settings', () => {
   test('defaults per brush', () => {
     const s = loadSettings(mem(null));
     expect(s).toEqual(DEFAULT_SETTINGS);
-    expect(s.marker).toEqual({ size: 24, opacity: 0.6, boil: { type: 'boil', strength: 30 }, pSize: 0, pOpacity: 0 });
+    expect(s.marker).toEqual({ size: 24, opacity: 0.6, boil: { type: 'boil', strength: 30 }, pSize: 0, pOpacity: 0, merge: false });
     expect(s.pixel.boil).toEqual({ type: 'boil', strength: 40 });
     expect(s.spray.boil).toEqual({ type: 'sparkle', strength: 50 });
     expect(s.eraser.size).toBe(30);
   });
   test('saved values are clamped and bad ones fall back', () => {
     const s = loadSettings(mem(JSON.stringify({ pen: { size: 999, opacity: 0.5, boil: { type: 'glow', strength: 70 } }, pencil: { boil: { type: 'wobble' } } })));
-    expect(s.pen).toEqual({ size: 200, opacity: 0.5, boil: { type: 'glow', strength: 70 }, pSize: 60, pOpacity: 0 });
+    expect(s.pen).toEqual({ size: 200, opacity: 0.5, boil: { type: 'glow', strength: 70 }, pSize: 60, pOpacity: 0, merge: false });
     expect(s.pencil.boil).toEqual(DEFAULT_SETTINGS.pencil.boil);
   });
   test('strength goes up to 300 and new boil types load', () => {
@@ -85,5 +85,25 @@ describe('RepaintGate', () => {
     g.changed('a');
     g.reset();
     expect(g.changed('a')).toBe(true);
+  });
+});
+
+describe('piece 6 settings', () => {
+  test('torn brushes exist, Merge starts off, torn two-tone has inside settings', () => {
+    const s = loadSettings(mem(null));
+    expect(s.torn.merge).toBe(false);
+    expect(s.pen.merge).toBe(false);
+    expect(s.torn2.inside).toEqual({ fill: 'color', opacity: 1, blend: 'normal' });
+  });
+  test('saved Merge and inside settings load; bad ones are repaired', () => {
+    const s = loadSettings(mem(JSON.stringify({
+      pen: { merge: true },
+      torn2: { merge: 'yes', inside: { fill: 'kraft', opacity: 7, blend: 'multiply' } },
+      torn: { inside: { fill: 'bogus', opacity: 0.5, blend: 'nope' } },
+    })));
+    expect(s.pen.merge).toBe(true);
+    expect(s.torn2.merge).toBe(false);
+    expect(s.torn2.inside).toEqual({ fill: 'kraft', opacity: 1, blend: 'multiply' });
+    expect(s.torn.inside).toBeUndefined();
   });
 });

@@ -1,7 +1,8 @@
 export type BoilType = 'boil' | 'wiggle' | 'scratch' | 'shake' | 'chalk' | 'echo' | 'shimmer' | 'sparkle' | 'glow' | 'none';
 export interface BoilSetting { type: BoilType; strength: number } // 0..300 (MAX_STRENGTH)
 export type BrushId = 'pencil' | 'pen' | 'marker' | 'crayon' | 'spray' | 'pixel'
-  | 'halftone' | 'tape' | 'fold' | 'riso' | 'linocut' | 'photocopy' | 'gouache' | 'watercolor' | 'charcoal' | 'glitter' | 'stitch' | 'staple' | 'coffee';
+  | 'halftone' | 'tape' | 'fold' | 'riso' | 'linocut' | 'photocopy' | 'gouache' | 'watercolor' | 'charcoal' | 'glitter' | 'stitch' | 'staple' | 'coffee'
+  | 'torn' | 'torn2';
 export type Mat2D = [number, number, number, number, number, number]; // a b c d e f (canvas setTransform order)
 export interface Timing { hold: 1 | 2 | 3 | 4; frames: number } // frames 2..8
 interface ItemBase { id: string; transform: Mat2D }
@@ -9,7 +10,15 @@ interface ItemBase { id: string; transform: Mat2D }
  * A brush stroke. `w` and `a` (pen pressure, already put through the user's curve) hold one factor (0..1) per point
  * for the size and the opacity; absent = full size / full opacity all along.
  */
-export interface StrokeItem extends ItemBase { kind: 'stroke'; brush: BrushId; color: string; size: number; opacity: number; points: number[]; boil: BoilSetting; seed: number; w?: number[]; a?: number[] }
+/** How a torn two-tone piece's middle blends with what is under it. */
+export type InsideBlend = 'normal' | 'multiply' | 'screen' | 'add' | 'overlay';
+/** A torn two-tone piece's middle: the second color, or a paper texture tinted with it. */
+export interface Inside { fill: 'color' | PaperType; opacity: number; blend: InsideBlend }
+/**
+ * `merge`: drawn with Merge on (it joins overlapping Merge-on strokes of the same brush, color and boil).
+ * `color2` / `inside`: the second color and middle of a torn two-tone stroke.
+ */
+export interface StrokeItem extends ItemBase { kind: 'stroke'; brush: BrushId; color: string; size: number; opacity: number; points: number[]; boil: BoilSetting; seed: number; w?: number[]; a?: number[]; merge?: true; color2?: string; inside?: Inside }
 export interface ShapeItem extends ItemBase { kind: 'shape'; shape: 'line' | 'rect' | 'ellipse'; brush: BrushId; color: string; size: number; opacity: number; a: [number, number]; b: [number, number]; boil: BoilSetting; seed: number }
 /**
  * Lasso looks beyond a flat fill: 'raise' lifts what is inside off the page (light from the top left, a shadow
