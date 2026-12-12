@@ -792,7 +792,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 .bp-animview .bp-palette { bottom: 150px; }
 .bp-animview .bp-rail { top: calc(50% - 60px); max-height: calc(100% - 240px); }
 .bp-tl-side { flex: none; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; }
-.bp-tl-btns { display: grid; grid-template-columns: repeat(2, 40px); gap: 6px; }
+.bp-tl-btns { display: grid; grid-template-columns: repeat(3, 40px); gap: 6px; }
 .bp-tl-readout { font-size: 12px; font-weight: 500; color: var(--bp-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bp-tl-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .bp-tl-scroll { flex: 1 1 auto; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }

@@ -182,7 +182,7 @@ export class Compositor {
       this.updateLayer(st, layer.items, frames, assets);
     }
     // Other frames of animated layers stay cached (most recently shown first) while they fit CEL_CACHE_BYTES.
-    const keepCels = Math.max(3, Math.floor(CEL_CACHE_BYTES / (p.width * p.height * 8))); // at least the one shown, the last and the next
+    const keepCels = Math.max(2, Math.floor(CEL_CACHE_BYTES / (p.width * p.height * 8)));
     const spare: string[] = [];
     for (const key of this.layers.keys()) {
       if (liveLayers.has(key)) continue;

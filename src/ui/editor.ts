@@ -117,7 +117,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let cur = 0; // animation frame shown
   let p = atFrame(full, cur);
   const history = new History(full, 100);
-  let preparedFor = -1; // the frame whose next one was built ahead during playback
+  let preparedFor = -1, prepareMs = 0; // the frame whose next one was built ahead during playback; how long that took
   let playing = false, playT0 = 0, playV0 = 0; // playback clock: started at playT0 from video frame playV0
   let onion: { key: string; canvas: OffscreenCanvas | null } | null = null; // cached onion-skin image
   const settings = loadSettings();
@@ -277,7 +277,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     go: (f) => goFrame(f),
     togglePlay: () => (playing ? stopPlay() : startPlay()),
     add: () => addFrame(false),
-    copy: () => addFrame(true),
+    copy: () => addFrame(true, copyOnlyLayer),
     menu: (f, anchor) => openFrameMenu(f, anchor),
     more: (anchor) => { if (popover.isFor(anchor)) { popover.close(); return; } stopPlay(); popover.open(anchor, framePanel(), 'above'); },
     leave: () => setAnimView(false),
@@ -378,6 +378,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let refreshPopLayers: (() => void) | null = null;
   const refreshLayers = () => { refreshPopLayers?.(); studio?.refreshLayers(); };
   function changed(): void {
+    preparedFor = -1; // an edit while playing: build the next drawing again
     deps.onChange(full);
     onion = null;
     refreshFrames();
@@ -453,7 +454,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     endSelection(true);
     popover.close();
     playing = true;
-    preparedFor = -1;
+    preparedFor = -1; prepareMs = 0;
     playT0 = performance.now();
     playV0 = cur * animHold(animOf(full));
     overlayDirty = true;
@@ -469,12 +470,14 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     refreshFrames();
     refreshLayers();
   }
-  function addFrame(copy: boolean): void {
+  /** `onlyLayer`: the ⧉ buttons' setting (copy just the layer you're on); Duplicate always copies everything. */
+  function addFrame(copy: boolean, onlyLayer = false): void {
     if (frameCount(full) >= MAX_ANIM_FRAMES) { say(`Frame limit reached (${MAX_ANIM_FRAMES})`); return; }
     stopPlay();
     const active = getLayer(full, full.activeLayerId);
     if (active?.kind !== 'drawing' && !full.layers.some(isAnimated)) { say('Pick a drawing layer to animate'); return; }
-    commitFull(insertFrame(full, cur, copy, full.activeLayerId, copy && copyOnlyLayer ? full.activeLayerId : undefined));
+    const one = copy && onlyLayer && active?.kind === 'drawing' ? full.activeLayerId : undefined; // a picture layer on top: copy all
+    commitFull(insertFrame(full, cur, copy, full.activeLayerId, one));
     goFrame(cur + 1);
     if (frameCount(full) === 2 && !copy) say('Frame 2 — the layer you draw on is now animated');
   }
@@ -513,7 +516,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   }
   playBtn.addEventListener('click', () => (playing ? stopPlay() : startPlay()));
   addFrameBtn.addEventListener('click', () => addFrame(false));
-  dupFrameBtn.addEventListener('click', () => addFrame(true));
+  dupFrameBtn.addEventListener('click', () => addFrame(true, copyOnlyLayer));
   moreFrameBtn.addEventListener('click', () => {
     if (popover.isFor(moreFrameBtn)) { popover.close(); return; }
     stopPlay();
@@ -2163,11 +2166,13 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       const f = animFrameAt(v, animOf(full));
       if (f !== cur) goFrame(f, true);
       else if (stickerKey(stickerClock()) !== lastStickerKey) pushGL(); // a sticker's own frame moved on
-      else if (preparedFor !== cur && !glLost && !exporting) {
+      else if (preparedFor !== cur && !glLost && !exporting && prepareMs < (animHold(animOf(full)) * 1000) / 24) {
         // In the gap before the next drawing is due, build it, so showing it is just a switch (long animations
         // stutter otherwise: a frame's strokes are drawn and uploaded the moment it comes up).
         preparedFor = cur;
+        const t0 = performance.now();
         compositor.prepare(atFrame(full, (cur + 1) % frameCount(full)), deps.assets);
+        prepareMs = performance.now() - t0;
       }
     }
     const bf = boilFrameAt(Math.floor((now * 24) / 1000), p.timing);
