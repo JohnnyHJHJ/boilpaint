@@ -35,35 +35,11 @@ export async function makeThumb(p: Project, assets: AssetCache): Promise<Blob | 
     g.fillStyle = p.background;
     g.fillRect(0, 0, w, h);
     g.imageSmoothingQuality = 'high';
-    let layerCanvas: OffscreenCanvas | null = null;
     const first = atFrame(p, 0);
     // Video frames are decoded on demand: make sure the first one is loaded, or the thumbnail goes without the footage.
     const pics = first.layers.filter((l) => l.visible && isPicture(l) && !assets.get(l.asset)).map((l) => (l as { asset: string }).asset);
     if (pics.length) await assets.ensure?.(pics);
-    for (const l of first.layers) { // an animation's thumbnail is its first frame
-      if (!l.visible || l.opacity <= 0) continue;
-      if (isPicture(l)) {
-        const bmp = assets.get(l.asset);
-        if (!bmp) continue;
-        g.save();
-        g.globalAlpha = l.opacity;
-        const t = scaled(l.transform, k);
-        g.setTransform(t[0], t[1], t[2], t[3], t[4], t[5]);
-        g.drawImage(bmp, 0, 0, l.w, l.h);
-        g.restore();
-        continue;
-      }
-      if (l.items.length === 0) continue;
-      layerCanvas ??= new OffscreenCanvas(w, h);
-      const lg = layerCanvas.getContext('2d')!;
-      lg.setTransform(1, 0, 0, 1, 0, 0);
-      lg.clearRect(0, 0, w, h);
-      for (const it of l.items) drawItem(lg, { ...it, transform: scaled(it.transform, k) }, assets);
-      g.save();
-      g.globalAlpha = l.opacity;
-      g.drawImage(layerCanvas, 0, 0);
-      g.restore();
-    }
+    paintLayers(g, first, k, w, h, assets); // an animation's thumbnail is its first frame
     if (p.paper && p.paper.strength > 0) {
       try {
         const pat = g.createPattern(paperTile(p.paper.type), 'repeat');
@@ -83,4 +59,46 @@ export async function makeThumb(p: Project, assets: AssetCache): Promise<Blob | 
     console.error('thumbnail failed', e);
     return undefined;
   }
+}
+
+/** Draws a frame view's layers small onto g (k = thumbnail scale). Pictures not loaded yet are left out. */
+function paintLayers(g: OffscreenCanvasRenderingContext2D, view: Project, k: number, w: number, h: number, assets: AssetCache): void {
+  let layerCanvas: OffscreenCanvas | null = null;
+  for (const l of view.layers) {
+    if (!l.visible || l.opacity <= 0) continue;
+    if (isPicture(l)) {
+      const bmp = assets.get(l.asset);
+      if (!bmp) continue;
+      g.save();
+      g.globalAlpha = l.opacity;
+      const t = scaled(l.transform, k);
+      g.setTransform(t[0], t[1], t[2], t[3], t[4], t[5]);
+      g.drawImage(bmp, 0, 0, l.w, l.h);
+      g.restore();
+      continue;
+    }
+    if (l.items.length === 0) continue;
+    layerCanvas ??= new OffscreenCanvas(w, h);
+    const lg = layerCanvas.getContext('2d')!;
+    lg.setTransform(1, 0, 0, 1, 0, 0);
+    lg.clearRect(0, 0, w, h);
+    for (const it of l.items) drawItem(lg, { ...it, transform: scaled(it.transform, k) }, assets);
+    g.save();
+    g.globalAlpha = l.opacity;
+    g.drawImage(layerCanvas, 0, 0);
+    g.restore();
+  }
+}
+
+/** A small picture of animation frame f (long side `longSide` px) for the timeline. No paper, no boil. */
+export function frameThumb(p: Project, f: number, assets: AssetCache, longSide = 96): OffscreenCanvas {
+  const k = Math.min(1, longSide / Math.max(p.width, p.height));
+  const w = Math.max(1, Math.round(p.width * k)), h = Math.max(1, Math.round(p.height * k));
+  const out = new OffscreenCanvas(w, h);
+  const g = out.getContext('2d')!;
+  g.fillStyle = p.background;
+  g.fillRect(0, 0, w, h);
+  g.imageSmoothingQuality = 'medium';
+  paintLayers(g, atFrame(p, f), k, w, h, assets);
+  return out;
 }

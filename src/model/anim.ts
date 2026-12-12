@@ -1,5 +1,5 @@
 import { loopVideoFrames } from './timing';
-import { VIDEO_FPS, type Anim, type AnimFps, type DrawingLayer, type Item, type Layer, type Project, type VideoLayer } from './types';
+import { VIDEO_FPS, type Anim, type AnimFps, type DrawingLayer, type FrameTag, type Item, type Layer, type Project, type VideoLayer } from './types';
 
 export const ANIM_FPS: AnimFps[] = [2, 3, 4, 6, 8, 12, 24];
 export const MAX_ANIM_FRAMES = 240;
@@ -116,19 +116,66 @@ export function setAnimated(p: Project, layerId: string, on: boolean, keep = 0):
  */
 export function insertFrame(p: Project, after: number, copy: boolean, activeLayerId: string): Project {
   const n = frameCount(p);
+  const a = Math.max(0, Math.min(n - 1, after));
+  return insertFrameAt(p, a + 1, copy ? a : null, activeLayerId);
+}
+
+/** Inserts a frame at position `at` (0..count): blank, or a copy of frame `copyOf`. */
+export function insertFrameAt(p: Project, at: number, copyOf: number | null, activeLayerId: string): Project {
+  const n = frameCount(p);
   if (n >= MAX_ANIM_FRAMES) return p;
   let q = p;
   const active = q.layers.find((l) => l.id === activeLayerId);
   if (active && active.kind === 'drawing' && !isAnimated(active)) q = setAnimated(q, active.id, true);
-  const at = Math.max(0, Math.min(n - 1, after)) + 1;
+  const i = Math.max(0, Math.min(n, at));
+  const a = animOf(q);
+  const tags = a.tags ? spliced(a.tags, i, null) : undefined;
   return touch({
     ...q,
-    anim: { ...animOf(q), count: n + 1 },
+    anim: { ...a, count: n + 1, ...(tags ? { tags } : {}) },
     layers: q.layers.map((l) => {
-      if (isVideo(l)) { const frames = l.frames.slice(); frames.splice(at, 0, frames[at - 1]); return { ...l, frames }; } // footage holds
+      if (isVideo(l)) { const frames = l.frames.slice(); frames.splice(i, 0, frames[Math.max(0, i - 1)]); return { ...l, frames, asset: frames[0] }; } // footage holds
       if (!isAnimated(l)) return l;
       const frames = l.frames.slice();
-      frames.splice(at, 0, copy ? frames[at - 1] ?? [] : []);
+      frames.splice(i, 0, copyOf === null ? [] : l.frames[copyOf] ?? []);
+      return { ...l, frames };
+    }),
+  });
+}
+
+const spliced = <T>(xs: T[], at: number, v: T): T[] => { const c = xs.slice(); c.splice(at, 0, v); return c; };
+
+/** The color tag on frame f, or null. */
+export const frameTag = (p: Project, f: number): FrameTag | null => animOf(p).tags?.[f] ?? null;
+
+/** Tags (or untags, with null) frame f. */
+export function setFrameTag(p: Project, f: number, tag: FrameTag | null): Project {
+  const n = frameCount(p);
+  if (f < 0 || f >= n) return p;
+  const tags = Array.from({ length: n }, (_, i) => animOf(p).tags?.[i] ?? null);
+  tags[f] = tag;
+  return touch({ ...p, anim: { ...animOf(p), tags } });
+}
+
+/** A copied frame: each animated layer's drawing at that frame, by layer id. */
+export interface FrameClip { layers: Record<string, Item[]> }
+
+export function copyFrame(p: Project, f: number): FrameClip {
+  const layers: Record<string, Item[]> = {};
+  for (const l of p.layers) if (isAnimated(l)) layers[l.id] = l.frames[f] ?? [];
+  return { layers };
+}
+
+/** Replaces frame f of each animated layer the clip has with the copied drawing (other layers are left alone). */
+export function pasteFrame(p: Project, f: number, clip: FrameClip): Project {
+  if (f < 0 || f >= frameCount(p)) return p;
+  return touch({
+    ...p,
+    layers: p.layers.map((l) => {
+      const items = clip.layers[l.id];
+      if (!items || !isAnimated(l)) return l;
+      const frames = l.frames.slice();
+      frames[f] = items;
       return { ...l, frames };
     }),
   });
@@ -140,7 +187,7 @@ export function deleteFrame(p: Project, f: number): Project {
   if (n <= 1 || f < 0 || f >= n) return p;
   return touch({
     ...p,
-    anim: { ...animOf(p), count: n - 1 },
+    anim: { ...animOf(p), count: n - 1, ...(animOf(p).tags ? { tags: animOf(p).tags!.filter((_, i) => i !== f) } : {}) },
     layers: p.layers.map((l) => {
       if (isVideo(l)) { const frames = l.frames.filter((_, i) => i !== f); return { ...l, frames, asset: frames[0] }; }
       return isAnimated(l) ? { ...l, frames: l.frames.filter((_, i) => i !== f) } : l;
@@ -152,8 +199,12 @@ export function deleteFrame(p: Project, f: number): Project {
 export function moveFrame(p: Project, from: number, to: number): Project {
   const n = frameCount(p);
   if (from === to || from < 0 || to < 0 || from >= n || to >= n) return p;
+  const a = animOf(p);
+  let tags = a.tags;
+  if (tags) { tags = Array.from({ length: n }, (_, i) => tags![i] ?? null); const [t] = tags.splice(from, 1); tags.splice(to, 0, t); }
   return touch({
     ...p,
+    ...(tags ? { anim: { ...a, tags } } : {}),
     layers: p.layers.map((l) => {
       if (!perFrame(l)) return l;
       const frames: unknown[] = (l as { frames: unknown[] }).frames.slice();
@@ -182,9 +233,14 @@ export function sanitizeAnim(p: Project): Project {
   const count = Number.isInteger(raw?.count) ? Math.max(1, Math.min(MAX_ANIM_FRAMES, raw!.count!)) : 1;
   const fps = ANIM_FPS.includes(raw?.fps as AnimFps) ? (raw!.fps as AnimFps) : DEFAULT_ANIM.fps;
   const onion = typeof raw?.onion === 'boolean' ? raw.onion : DEFAULT_ANIM.onion;
+  const TAGS: FrameTag[] = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'];
+  const rawTags = (raw as { tags?: unknown } | undefined)?.tags;
+  const tags = Array.isArray(rawTags)
+    ? Array.from({ length: count }, (_, i) => (TAGS.includes(rawTags[i] as FrameTag) ? (rawTags[i] as FrameTag) : null))
+    : undefined;
   return {
     ...p,
-    anim: { count, fps, onion },
+    anim: { count, fps, onion, ...(tags ? { tags } : {}) },
     layers: p.layers.map((l) => {
       if (isVideo(l)) { const frames = fitVideoFrames(l.frames, count); return { ...l, frames, asset: frames[0] }; }
       if (!isAnimated(l)) return l;
@@ -194,3 +250,19 @@ export function sanitizeAnim(p: Project): Project {
     }),
   };
 }
+
+/**
+ * What a frame's small picture depends on: each layer's visibility, opacity and what it shows at frame f (item arrays
+ * and pictures compared by identity, so an unchanged frame keeps its picture). Pure.
+ */
+export function frameSig(p: Project, f: number): unknown[] {
+  const sig: unknown[] = [p.background, p.width, p.height];
+  const v = atFrame(p, f);
+  for (const l of v.layers) {
+    sig.push(l.visible, l.opacity);
+    if (l.kind === 'drawing') sig.push(l.items);
+    else sig.push(l.asset, l.transform, l.w, l.h);
+  }
+  return sig;
+}
+export const sameSig = (a: unknown[] | undefined, b: unknown[]): boolean => !!a && a.length === b.length && a.every((x, i) => x === b[i]);

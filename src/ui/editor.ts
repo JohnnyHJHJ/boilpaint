@@ -8,7 +8,8 @@ import { addImageLayer, appendItem, getLayer, moveLayer, newId, removeItems, upd
 import { lassoSelect, transformItems } from '../model/select';
 import { boilFrameAt } from '../model/timing';
 import {
-  ANIM_FPS, MAX_ANIM_FRAMES, animFrameAt, animHold, animOf, atFrame, deleteFrame, frameCount, insertFrame, isAnimated, moveFrame,
+  ANIM_FPS, MAX_ANIM_FRAMES, animFrameAt, animHold, animOf, atFrame, copyFrame, deleteFrame, frameCount, frameSig, frameTag, insertFrame, insertFrameAt,
+  isAnimated, moveFrame, pasteFrame, sameSig, setFrameTag, type FrameClip,
   isVideo, layerHasContent, setAnim, setAnimated, storeFrame, undoFps,
 } from '../model/anim';
 import { addVideoLayer, videoAssetsAt, videoImportFits } from '../model/video';
@@ -34,6 +35,8 @@ import { LiveStroke } from './live-stroke';
 import { openExportDialog } from './export-dialog';
 import { Popover } from './popover';
 import { SelectionOverlay } from './selection';
+import { FRAME_TAGS, TAG_COLORS, buildTimeline } from './timeline';
+import { frameThumb } from '../storage/thumb';
 import { imageEraseMatrix } from '../model/image-erase';
 import { SCHEMES, SCHEME_IDS, SCHEME_LABELS, applyScheme, loadScheme, saveScheme, type SchemeId } from './theme';
 import { alphaFactor, loadCurve, saveCurve, sizeFactor, type PressureCurve } from '../model/pressure';
@@ -211,9 +214,33 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   addFrameBtn.type = 'button'; addFrameBtn.title = 'New blank frame after this one';
   const moreFrameBtn = el('button', 'bp-fbtn', '⋯');
   moreFrameBtn.type = 'button'; moreFrameBtn.title = 'Frame options';
-  frameBar.append(playBtn, frameList, addFrameBtn, moreFrameBtn);
+  const animViewBtn = el('button', 'bp-fbtn bp-animview-btn', '▴');
+  animViewBtn.type = 'button'; animViewBtn.title = 'Animation view'; animViewBtn.setAttribute('aria-label', 'Animation view');
+  frameBar.append(playBtn, frameList, addFrameBtn, moreFrameBtn, animViewBtn);
 
-  shell.append(stage, top, rail.root, palette.root, frameBar, bar, toast, unfocusBtn, showTopBtn);
+  // Animation view: a zoomable timeline with frame pictures docked along the bottom (replaces the small bar).
+  const ANIMVIEW_KEY = 'boilpaint.animview.v1';
+  let animView = safeStorage()?.getItem(ANIMVIEW_KEY) === '1';
+  const thumbs = new Map<number, { sig: unknown[]; canvas: OffscreenCanvas }>();
+  let frameClip: FrameClip | null = null;
+  const timeline = buildTimeline({
+    count: () => frameCount(full),
+    current: () => cur,
+    fps: () => animOf(full).fps,
+    playing: () => playing,
+    tag: (f) => frameTag(full, f),
+    thumb: (f) => thumbs.get(f)?.canvas ?? null,
+    aspect: () => full.width / full.height,
+    go: (f) => goFrame(f),
+    togglePlay: () => (playing ? stopPlay() : startPlay()),
+    add: () => addFrame(false),
+    menu: (f, anchor) => openFrameMenu(f, anchor),
+    more: (anchor) => { if (popover.isFor(anchor)) { popover.close(); return; } stopPlay(); popover.open(anchor, framePanel(), 'above'); },
+    leave: () => setAnimView(false),
+  });
+
+  shell.append(stage, top, rail.root, palette.root, frameBar, timeline.root, bar, toast, unfocusBtn, showTopBtn);
+  shell.classList.toggle('bp-animview', animView);
   shell.style.setProperty('--bp-ui', String(uiScale / 100));
   shell.classList.toggle('bp-notop', topHidden);
   root.appendChild(shell);
@@ -402,11 +429,18 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       for (let i = 0; i < n; i++) {
         const b = el('button', 'bp-frame-n', String(i + 1));
         b.type = 'button';
-        b.addEventListener('click', () => goFrame(i));
+        b.addEventListener('click', () => (i === cur && !playing ? openFrameMenu(i, b) : goFrame(i)));
         frameList.appendChild(b);
       }
     }
-    frameList.querySelectorAll('.bp-frame-n').forEach((b, i) => b.classList.toggle('on', i === cur));
+    frameList.querySelectorAll<HTMLElement>('.bp-frame-n').forEach((b, i) => {
+      b.classList.toggle('on', i === cur);
+      const tag = frameTag(full, i);
+      b.style.color = tag ? TAG_COLORS[tag] : '';
+      b.classList.toggle('tagged', !!tag);
+    });
+    timeline.refresh();
+    scheduleThumbs();
     (frameList.children[cur] as HTMLElement | undefined)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
   playBtn.addEventListener('click', () => (playing ? stopPlay() : startPlay()));
@@ -418,23 +452,99 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   });
   refreshFrames();
 
-  function framePanel(): HTMLElement {
-    const box = el('div', 'bp-panel');
-    const n = frameCount(full), a = animOf(full);
-    box.appendChild(el('div', 'bp-panel-title', `Frame ${cur + 1} of ${n}`));
+  function setAnimView(on: boolean): void {
+    animView = on;
+    try { safeStorage()?.setItem(ANIMVIEW_KEY, on ? '1' : '0'); } catch { /* not remembered */ }
+    popover.close();
+    shell.classList.toggle('bp-animview', on);
+    refreshFrames();
+    if (fitted) setView(fit());
+  }
+  animViewBtn.addEventListener('click', () => setAnimView(true));
+
+  // Frame pictures for the timeline: drawn small with Canvas 2D, a few at a time, only while drawing has paused.
+  let thumbTimer = 0;
+  let lastInkAt = 0;
+  function scheduleThumbs(delay = 250): void {
+    if (!animView || closed || thumbTimer) return;
+    thumbTimer = window.setTimeout(pumpThumbs, delay);
+  }
+  function pumpThumbs(): void {
+    thumbTimer = 0;
+    if (!animView || closed) return;
+    if (live || playing || performance.now() - lastInkAt < 600) { scheduleThumbs(400); return; }
+    const n = frameCount(full);
+    for (const f of [...thumbs.keys()]) if (f >= n) thumbs.delete(f);
+    const order = Array.from({ length: n }, (_, i) => (cur + i) % n); // the current frame first, then onwards
+    const t0 = performance.now();
+    let made = 0, left = false;
+    for (const f of order) {
+      const sig = frameSig(full, f);
+      if (sameSig(thumbs.get(f)?.sig, sig)) continue;
+      if (performance.now() - t0 > 12) { left = true; break; } // keep each slice short
+      thumbs.set(f, { sig, canvas: frameThumb(full, f, deps.assets, 96) });
+      made++;
+    }
+    if (made) timeline.refreshThumbs();
+    if (left) scheduleThumbs(30);
+  }
+
+  /** The menu of the frame you are on: tapped again in the bar or the timeline. */
+  function openFrameMenu(f: number, anchor: HTMLElement): void {
+    if (popover.isFor(anchor)) { popover.close(); return; }
+    stopPlay();
+    const n = frameCount(full);
+    const box = el('div', 'bp-panel bp-framemenu');
+    box.appendChild(el('div', 'bp-panel-title', `Frame ${f + 1} of ${n}`));
     const row = el('div', 'bp-frame-actions');
     const act = (label: string, fn: () => void, disabled = false) => {
       const b = el('button', 'bp-chip', label);
       b.type = 'button';
       b.disabled = disabled;
-      b.addEventListener('click', () => { fn(); popover.close(); });
+      b.addEventListener('click', () => { popover.close(); fn(); });
       row.appendChild(b);
     };
-    act('Duplicate', () => addFrame(true), n >= MAX_ANIM_FRAMES);
-    act('◀ Move', () => { const to = cur - 1; commitFull(moveFrame(full, cur, to)); goFrame(to); }, cur === 0);
-    act('Move ▶', () => { const to = cur + 1; commitFull(moveFrame(full, cur, to)); goFrame(to); }, cur >= n - 1);
-    act('Delete', () => commitFull(deleteFrame(full, cur)), n <= 1);
+    const full_ = n >= MAX_ANIM_FRAMES;
+    const animates = () => {
+      const active = getLayer(full, full.activeLayerId);
+      if (active?.kind !== 'drawing' && !full.layers.some(isAnimated)) { say('Pick a drawing layer to animate'); return false; }
+      return true;
+    };
+    act('Duplicate', () => addFrame(true), full_);
+    act('Delete', () => commitFull(deleteFrame(full, f)), n <= 1);
+    act('◀ Move', () => { commitFull(moveFrame(full, f, f - 1)); goFrame(f - 1); }, f === 0);
+    act('Move ▶', () => { commitFull(moveFrame(full, f, f + 1)); goFrame(f + 1); }, f >= n - 1);
+    act('Blank before', () => { if (!animates()) return; commitFull(insertFrameAt(full, f, null, full.activeLayerId)); goFrame(f); }, full_);
+    act('Blank after', () => { if (!animates()) return; commitFull(insertFrameAt(full, f + 1, null, full.activeLayerId)); goFrame(f + 1); }, full_);
+    act('Copy', () => { frameClip = copyFrame(full, f); say(`Frame ${f + 1} copied`); }, !full.layers.some(isAnimated));
+    act('Paste over', () => { if (frameClip) commitFull(pasteFrame(full, f, frameClip)); }, !frameClip);
     box.appendChild(row);
+    box.appendChild(el('div', 'bp-row-label bp-sub', 'Color tag'));
+    const tags = el('div', 'bp-tagrow');
+    const cur_ = frameTag(full, f);
+    for (const t of [null, ...FRAME_TAGS] as const) {
+      const b = el('button', 'bp-tagdot' + (t === cur_ ? ' on' : '') + (t ? '' : ' none'));
+      b.type = 'button';
+      b.setAttribute('aria-label', t ? `Tag ${t}` : 'No tag');
+      if (t) b.style.background = TAG_COLORS[t];
+      b.addEventListener('click', () => {
+        full = setFrameTag(full, f, t);
+        p = atFrame(full, cur);
+        deps.onChange(full);
+        refreshFrames();
+        tags.querySelectorAll('.bp-tagdot').forEach((x) => x.classList.toggle('on', x === b));
+      });
+      tags.appendChild(b);
+    }
+    box.appendChild(tags);
+    popover.open(anchor, box, 'above');
+  }
+
+  function framePanel(): HTMLElement {
+    const box = el('div', 'bp-panel');
+    const n = frameCount(full), a = animOf(full);
+    box.appendChild(el('div', 'bp-panel-title', `${n} frame${n === 1 ? '' : 's'}`));
+    box.appendChild(el('p', 'bp-note', 'Tap the frame you are on for Duplicate, Delete, Move, Copy and color tags.'));
     box.appendChild(el('div', 'bp-row-label bp-sub', 'Onion skin'));
     box.appendChild(chips(['off', 'on'], { off: 'Off', on: 'On' }, a.onion ? 'on' : 'off', (v) => setAnimSetting({ onion: v === 'on' })));
     box.appendChild(el('div', 'bp-row-label bp-sub', 'Speed (drawings per second)'));
@@ -1574,7 +1684,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     onStrokeMove,
     onStrokeEnd,
     onStrokeCancel: onStrokeEnd,
-    onPenActivity: (t) => gesture.notePen(t),
+    onPenActivity: (t) => { gesture.notePen(t); lastInkAt = performance.now(); },
     onHover: (x, y) => { hoverAt = [x, y]; overlayDirty = true; },
     onHoverEnd: () => { if (hoverAt) { hoverAt = null; overlayDirty = true; } },
     onTouch: (kind, id, x, y, t) => {
@@ -1693,8 +1803,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
         else r = Math.min(r, b.left - s.left);
       }
       t = Math.max(0, top.getBoundingClientRect().bottom - s.top);
-      const fb = frameBar.getBoundingClientRect();
-      if (fb.height > 0) bottom = Math.max(0, s.bottom - fb.top);
+      for (const bar_ of [frameBar, timeline.root]) {
+        const fb = bar_.getBoundingClientRect();
+        if (fb.height > 0) bottom = Math.max(bottom, s.bottom - fb.top);
+      }
     }
     // In the studio layout the frame strip sits under the canvas area, between the sidebars.
     const sided = layout !== 'simple' && !focus;
@@ -1749,6 +1861,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       cancelAnimationFrame(raf);
       clearTimeout(toastTimer);
       cancelHold();
+      clearTimeout(thumbTimer);
+      clearTimeout(fingerTimer);
       for (const u of unguard) u();
       tracker.dispose();
       studio?.dispose();

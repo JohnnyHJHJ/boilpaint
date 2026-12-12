@@ -40,7 +40,10 @@ export type Layer = DrawingLayer | ImageLayer | VideoLayer;
 /** Drawings per second; each divides 24 so every drawing holds a whole number of video frames. */
 export type AnimFps = 2 | 3 | 4 | 6 | 8 | 12 | 24;
 /** Frame-by-frame animation settings. Absent = a single still drawing. */
-export interface Anim { count: number; fps: AnimFps; onion: boolean }
+/** A color mark on a frame, just for sorting your own animation. */
+export type FrameTag = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple';
+/** tags: one per frame (null = none); absent on drawings that never tagged a frame. */
+export interface Anim { count: number; fps: AnimFps; onion: boolean; tags?: (FrameTag | null)[] }
 export type PaperType = 'sketch' | 'watercolor' | 'canvas' | 'kraft' | 'newsprint' | 'rice';
 /** A paper texture over the whole drawing. strength 0..100; `moves`: it shifts each boil frame, like re-shot paper. */
 export interface Paper { type: PaperType; strength: number; moves: boolean }
