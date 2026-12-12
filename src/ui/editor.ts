@@ -1,6 +1,6 @@
 import { GestureTracker } from '../input/gestures';
 import { PenTracker, guardTouches } from '../input/pointer';
-import { FingerHold, FINGER_HOLD_MS } from '../input/finger-hold';
+import { FingerHold, FINGER_HOLD_MS, FINGER_HOLD_SLOP_PX } from '../input/finger-hold';
 import { floodFill, growFill } from '../model/flood';
 import { History } from '../model/history';
 import { mul, pointsBox } from '../model/geometry';
@@ -72,8 +72,8 @@ const HOLDS: Timing['hold'][] = [1, 2, 3, 4];
 const MIN_FRAMES = 2, MAX_FRAMES = 8;
 const DUP_OFFSET = 20; // canvas px a duplicate is nudged by
 const TAP_SLOP_PX = 6; // CSS px: a popover-dismissing press that moves less than this leaves no ink
-const HOLD_MS = 450; // pen held still this long at the start of a stroke picks a color instead
-const HOLD_SLOP_PX = 8; // CSS px the pen may wander and still count as held
+const HOLD_MS = FINGER_HOLD_MS; // pen held still this long at the start of a stroke picks a color instead (same as a finger)
+const HOLD_SLOP_PX = FINGER_HOLD_SLOP_PX; // CSS px the pen may wander and still count as held
 const SIZE_SLIDE_PX = 400; // CSS px of three-finger slide that covers the whole size range
 const SLIDER_STEPS = 1000; // matches tools.ts sliderToSize
 
@@ -1500,9 +1500,13 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let fingerTimer = 0;
   function startFingerPick(): void {
     const at = fingerHold.start;
-    if (closed || !at || !fingerHold.due(performance.now())) return;
+    if (closed || exporting || !at) return;
+    const [x, y] = canvasAt(at[0], at[1]);
+    if (x < 0 || y < 0 || x >= p.width || y >= p.height) { fingerHold.cancel(); return; } // off the artboard: stays a pan
+    if (!fingerHold.due(performance.now() + 1)) return; // +1: a timer may land a hair before the event clock says 450 ms
     gesture.cancel(); // the held finger is no longer a pan, and lifting it is no tap
-    pickAt(...canvasAt(at[0], at[1]));
+    pickPos = null;
+    pickAt(x, y);
     overlayDirty = true;
     try { navigator.vibrate?.(12); } catch { /* no vibration */ }
   }
@@ -1524,6 +1528,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     onHover: (x, y) => { hoverAt = [x, y]; overlayDirty = true; },
     onHoverEnd: () => { if (hoverAt) { hoverAt = null; overlayDirty = true; } },
     onTouch: (kind, id, x, y, t) => {
+      if (kind === 'up' || kind === 'cancel') touchIds.delete(id); // always, so a finger lifted under a dialog can't stick
       if (exporting) { gesture.cancel(); endFingerPick(); return; } // no undo/redo taps or pinches under the export dialog
       if (kind === 'down') {
         popover.close();
