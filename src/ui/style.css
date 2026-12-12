@@ -745,3 +745,5 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 .bp-place-art { position: relative; background: var(--bp-field); outline: 1.5px solid var(--bp-line2); overflow: hidden; }
 .bp-place-pic { position: absolute; background: color-mix(in srgb, var(--bp-accent) 55%, transparent); }
 .bp-phead-btns { display: flex; gap: 8px; align-items: center; }
+
+.bp-crop-h::before { content: ''; position: absolute; inset: -10px; border-radius: 50%; } /* finger-sized hit area */

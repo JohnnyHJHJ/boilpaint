@@ -102,7 +102,8 @@ export async function openImageImport(file: Blob, p: Project, assets: EditorAsse
     boxEl.addEventListener('pointermove', (e) => {
       if (!drag || e.pointerId !== drag.id) return;
       const c = dragCrop(drag.start, drag.handle, (e.clientX - drag.x) / k, (e.clientY - drag.y) / k, iw, ih, Math.min(16, iw, ih));
-      crop = { x: Math.round(c.x), y: Math.round(c.y), w: Math.round(c.w), h: Math.round(c.h) };
+      const x0 = Math.round(c.x), y0 = Math.round(c.y); // round the edges, so the box never pokes past the picture
+      crop = { x: x0, y: y0, w: Math.min(iw, Math.round(c.x + c.w)) - x0, h: Math.min(ih, Math.round(c.y + c.h)) - y0 };
       draw();
     });
     const end = (e: PointerEvent) => { if (drag && e.pointerId === drag.id) drag = null; };
@@ -116,7 +117,8 @@ export async function openImageImport(file: Blob, p: Project, assets: EditorAsse
       catch (err) { console.error('picture import failed', err); busy = false; go.disabled = false; }
     }
 
-    const close = modal(box, () => !busy, () => { if (!done) { done = true; src.close(); resolve(null); } });
+    // Taps outside never close it: a resting palm would throw the crop away. Cancel does.
+    const close = modal(box, () => false, () => { if (!done) { done = true; src.close(); resolve(null); } });
     draw();
   });
 }

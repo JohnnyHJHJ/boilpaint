@@ -134,6 +134,7 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
     get: (id) => bitmaps.get(id) ?? frames.get(id),
     ensure: (ids) => frames.ensure(ids.filter((id) => !bitmaps.has(id))),
     put: (id, bmp) => { bitmaps.set(id, bmp); },
+    release: (id) => { bitmaps.get(id)?.close(); bitmaps.delete(id); blobs.delete(id); }, // saved copies are swept on close
     putBlob: (id, blob) => {
       blobs.set(id, blob);
       if (storageOk) void putAsset(latest.id, id, blob).catch((e) => { console.error('asset save failed', e); saveFailed(); });

@@ -2,7 +2,7 @@ import { GestureTracker } from '../input/gestures';
 import { PenTracker, guardTouches } from '../input/pointer';
 import { FingerHold, FINGER_HOLD_MS, FINGER_HOLD_SLOP_PX } from '../input/finger-hold';
 import { floodFill, growFill } from '../model/flood';
-import { History } from '../model/history';
+import { History, assetsInUse } from '../model/history';
 import { mul, pointsBox } from '../model/geometry';
 import { addImageLayer, appendItem, getLayer, moveLayer, newId, removeItems, updateLayer } from '../model/project';
 import { lassoSelect, transformItems } from '../model/select';
@@ -49,6 +49,8 @@ export interface EditorAssets extends AssetCache {
   put(id: string, bmp: ImageBitmap): void;
   /** Optional: keep the encoded mask PNG so it can be persisted (Task 11). */
   putBlob?(id: string, blob: Blob): void;
+  /** Optional: let go of an asset nothing shows any more (not even an undo step). */
+  release?(id: string): void;
 }
 
 export interface EditorDeps {
@@ -1124,8 +1126,40 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     return l && l.kind === 'image' ? l : null;
   }
 
-  /** Cuts an eraser stroke out of a picture layer: the layer gets a new PNG, so undo brings the old one back. */
-  async function eraseImage(layerId: string, erase: EraseItem): Promise<void> {
+  // Picture erases are cut one batch at a time (a PNG encode each), so quick dabs queue up instead of racing; their
+  // background-colored previews stay on the overlay until the cut lands.
+  const eraseQueue: { layerId: string; item: EraseItem; look: StrokeItem }[] = [];
+  let erasing = false;
+  /** Assets that picture erases made or replaced: let go once no undo step shows them. */
+  const eraseAssets = new Set<string>();
+  function queueImageErase(layerId: string, item: EraseItem, look: StrokeItem): void {
+    eraseQueue.push({ layerId, item, look: { ...look, points: item.points.slice() } });
+    overlayDirty = true;
+    if (!erasing) void runErases();
+  }
+  async function runErases(): Promise<void> {
+    erasing = true;
+    try {
+      while (eraseQueue.length && !closed) {
+        const id = eraseQueue[0].layerId;
+        const batch = eraseQueue.filter((e) => e.layerId === id);
+        await eraseImage(id, batch.map((e) => e.item));
+        for (const e of batch) eraseQueue.splice(eraseQueue.indexOf(e), 1);
+        overlayDirty = true;
+      }
+    } finally {
+      erasing = false;
+    }
+    releaseErased();
+  }
+  function releaseErased(): void {
+    if (!deps.assets.release) return;
+    const used = assetsInUse(history.all());
+    for (const id of eraseAssets) if (!used.has(id)) { deps.assets.release(id); eraseAssets.delete(id); }
+  }
+
+  /** Cuts eraser strokes out of a picture layer: the layer gets a new PNG, so undo brings the old one back. */
+  async function eraseImage(layerId: string, erases: EraseItem[]): Promise<void> {
     const layer = getLayer(p, layerId);
     if (!layer || layer.kind !== 'image') return;
     const bmp = deps.assets.get(layer.asset);
@@ -1134,15 +1168,17 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       const c = new OffscreenCanvas(bmp.width, bmp.height);
       const g = c.getContext('2d')!;
       g.drawImage(bmp, 0, 0);
-      drawItem(g, { ...erase, transform: imageEraseMatrix(layer.transform, layer.w, layer.h, bmp.width, bmp.height) }, deps.assets);
+      const m = imageEraseMatrix(layer.transform, layer.w, layer.h, bmp.width, bmp.height);
+      for (const erase of erases) drawItem(g, { ...erase, transform: m }, deps.assets);
       const blob = await c.convertToBlob({ type: 'image/png' });
       const next = await decodeBitmap(blob);
-      if (closed) return;
       const now = getLayer(p, layerId);
-      if (!now || now.kind !== 'image' || now.asset !== layer.asset) return; // changed meanwhile: drop this cut
+      if (closed || !now || now.kind !== 'image' || now.asset !== layer.asset) { next.close(); return; } // moved on meanwhile
       const id = newId();
       deps.assets.put(id, next);
       deps.assets.putBlob?.(id, blob);
+      eraseAssets.add(layer.asset);
+      eraseAssets.add(id);
       commitProject(updateLayer(p, layerId, { asset: id }));
     } catch (err) {
       console.error('picture erase failed', err);
@@ -1303,7 +1339,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     }
     if (l.kind === 'erase' && !layer) {
       const img = activeImageLayer();
-      if (img && l.item.points.length >= 2 && !(dismissPress && isTap(l.item))) void eraseImage(img.id, l.item);
+      if (img && l.item.points.length >= 2 && !(dismissPress && isTap(l.item))) queueImageErase(img.id, l.item, {
+        id: 'erase-preview', kind: 'stroke', brush: 'pen', color: p.background, size: l.item.size, opacity: 1,
+        points: l.item.points, boil: { type: 'none', strength: 0 }, seed: 0, transform: IDENTITY,
+      });
       return;
     }
     if (!layer) return;
@@ -1434,6 +1473,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       const t = viewMatrix(view);
       if (live.kind === 'shape') drawItem(ctx, { ...live.item, transform: t }, deps.assets); // a few dozen points at most
       else live.preview.render(ctx, t, live.predicted); // incremental: only the new segment is drawn each frame
+    }
+    if (eraseQueue.length) {
+      const t = viewMatrix(view);
+      for (const e of eraseQueue) drawItem(ctx, { ...e.look, transform: t }, deps.assets); // cuts still being made
     }
     if (live?.kind === 'lassofill') drawLassoFill(ctx, live.points);
     if ((live?.kind === 'pick' || fingerHold.picking) && pickPos) drawLoupe(ctx, pickPos);

@@ -59,11 +59,13 @@ export async function openVideoImport(file: Blob, p: Project, assets: EditorAsse
     const fpsLabels = Object.fromEntries(ANIM_FPS.map((f) => [String(f), String(f)])) as Record<string, string>;
     box.appendChild(chips(ANIM_FPS.map(String), fpsLabels, String(fps), (v) => { fps = +v as AnimFps; update(); }));
     box.appendChild(el('div', 'bp-row-label bp-sub', 'Size on the canvas'));
-    box.appendChild(chips<PlaceMode>(PLACE_MODES, PLACE_LABELS, mode, (m) => {
+    const placeChips = chips<PlaceMode>(PLACE_MODES, PLACE_LABELS, mode, (m) => {
+      if (importing) return; // frames already decoding at the old size
       mode = m;
       [w, h] = sampleSize(info.width, info.height, info.rotation, p.width, p.height, mode);
       update();
-    }));
+    });
+    box.appendChild(placeChips);
     const summary = el('p', 'bp-vimport-sum');
     const note = el('p', 'bp-note');
     const warn = el('p', 'bp-note bp-warn');
@@ -113,6 +115,7 @@ export async function openVideoImport(file: Blob, p: Project, assets: EditorAsse
       importing = new AbortController();
       go.disabled = true;
       s.r.disabled = e.r.disabled = true;
+      placeChips.querySelectorAll('button').forEach((b) => { b.disabled = true; });
       bar.hidden = false;
       const ids = new Array<string>(times.length);
       try {

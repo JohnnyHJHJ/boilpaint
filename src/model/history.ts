@@ -20,6 +20,9 @@ export class History {
     this.future = [];
   }
 
+  /** Every project the history holds, oldest first: undo steps, the current one, redo steps. */
+  all(): Project[] { return [...this.past, this.cur, ...this.future.slice().reverse()]; }
+
   undo(): Project | null {
     const prev = this.past.pop();
     if (!prev) return null;
@@ -35,4 +38,14 @@ export class History {
     this.cur = next;
     return next;
   }
+}
+
+/** The picture and video assets any of these projects shows (so others can be let go). */
+export function assetsInUse(ps: Project[]): Set<string> {
+  const ids = new Set<string>();
+  for (const p of ps) for (const l of p.layers) {
+    if (l.kind === 'image') ids.add(l.asset);
+    else if (l.kind === 'video') { ids.add(l.asset); for (const f of l.frames) ids.add(f); }
+  }
+  return ids;
 }

@@ -72,8 +72,9 @@ describe('video placement', () => {
     expect(sampleSize(640, 360, 0, 1920, 1080, 'fit')).toEqual([640, 360]);
     expect(sampleSize(3840, 2160, 0, 1920, 1080, 'fit')).toEqual([1920, 1080]);
   });
-  test('fill decodes at the size it shows, capped by the source', () => {
-    expect(sampleSize(1920, 1080, 0, 1080, 1920, 'fill')).toEqual([1920, 1080]);
+  test('fill decodes no bigger than the canvas long side', () => {
+    expect(sampleSize(3840, 2160, 0, 1080, 1920, 'fill')).toEqual([1920, 1080]);
+    expect(sampleSize(1280, 720, 0, 1080, 1920, 'fill')).toEqual([1280, 720]);
   });
   test('a small clip with fit fills the canvas width', () => {
     const p = createProject({ name: 'v', width: 1920, height: 1080, background: '#fff' });
