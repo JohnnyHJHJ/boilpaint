@@ -45,6 +45,8 @@ export interface Studio {
   /** The tool, brush or its settings changed somewhere else. */
   refreshTool(): void;
   refreshColor(): void;
+  /** The color scheme changed: redraw everything drawn on a canvas (samples, pressure curve). */
+  refreshTheme(): void;
   refreshLayers(): void;
   /** Re-apply sizes and fold arrows (after left/right swap). */
   relayout(): void;
@@ -362,6 +364,7 @@ export function buildStudio(host: StudioHost): Studio {
     right: R.root,
     refreshTool,
     refreshColor,
+    refreshTheme: () => { listKey = ''; propKey = ''; renderList(); renderProp(); },
     refreshLayers: () => layers.refresh(),
     relayout: () => { L.apply(); R.apply(); },
     dispose: () => {

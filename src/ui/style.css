@@ -693,3 +693,19 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 .bp-side.folded > .bp-side-tab { font-family: var(--bp-display); font-weight: 500; letter-spacing: 0.04em; }
 .bp-toast { background: var(--bp-ink); color: var(--bp-panel); border-radius: 12px; }
 .bp-panel .bp-num { width: 54px; } /* the modal's wider .bp-num rule spilled into brush panels */
+.bp-scheme-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; box-shadow: 0 0 0 1.5px var(--bp-on-accent); }
+
+/* ---- Orchard: home screen and windows ---- */
+.bp-ptitle { font-weight: 600; }
+.bp-tile-art { border: 2px solid var(--bp-line2); box-shadow: none; }
+.bp-new { border-color: var(--bp-line2); background: var(--bp-accent-soft); color: var(--bp-ink); }
+.bp-tile-more { box-shadow: inset 0 0 0 1.5px var(--bp-line); }
+.bp-mbtn { border: 2px solid var(--bp-line2); background: var(--bp-field); border-radius: 10px; font-weight: 500; }
+.bp-mbtn.primary { background: var(--bp-accent); border-color: var(--bp-accent); }
+.bp-modal { border: 2px solid var(--bp-line2); border-radius: 16px; box-shadow: none; }
+.bp-modal-title { font-weight: 600; }
+.bp-preset { border: 1.5px solid var(--bp-line); border-radius: 10px; }
+.bp-preset.on { border: 2px solid var(--bp-accent); }
+.bp-num, .bp-text, .bp-hex { border: 1.5px solid var(--bp-line); background: var(--bp-field); }
+.bp-export-ready { box-shadow: inset 0 0 0 1.5px var(--bp-line); }
+.bp-modal-back { background: color-mix(in srgb, var(--bp-ink) 40%, transparent); }

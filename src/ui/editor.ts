@@ -33,6 +33,7 @@ import { LiveStroke } from './live-stroke';
 import { openExportDialog } from './export-dialog';
 import { Popover } from './popover';
 import { SelectionOverlay } from './selection';
+import { SCHEMES, SCHEME_IDS, SCHEME_LABELS, applyScheme, loadScheme, saveScheme, type SchemeId } from './theme';
 import { alphaFactor, loadCurve, saveCurve, sizeFactor, type PressureCurve } from '../model/pressure';
 import { PAPER_LABELS, PAPER_TYPES, paperTile } from '../render/paper';
 import {
@@ -968,6 +969,20 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     box.appendChild(el('p', 'bp-note', layout === 'simple' ? 'Tools on one side, colors on the other. Tap a tool again for its settings.'
       : layout === 'compact' ? 'One slim sidebar with every tool and setting, no scrolling.'
         : 'Two big sidebars: brushes with samples, all settings, color wheel and layers. Drag their edges to resize.'));
+    box.appendChild(el('div', 'bp-row-label bp-sub', 'Colors'));
+    const schemes = chips<SchemeId>(SCHEME_IDS, SCHEME_LABELS, loadScheme(), (id) => {
+      applyScheme(document.documentElement, id);
+      saveScheme(id);
+      if (studioOn) studio?.refreshTheme(); // samples and the pressure curve are drawn in theme colors
+      panelsColor();
+      popover.open(layoutBtn, layoutPanel(), 'below');
+    });
+    schemes.querySelectorAll('.bp-chip').forEach((c, i) => {
+      const dot = el('span', 'bp-scheme-dot');
+      dot.style.background = SCHEMES[SCHEME_IDS[i]].accent;
+      c.prepend(dot);
+    });
+    box.appendChild(schemes);
     const row = el('label', 'bp-row');
     row.appendChild(el('span', 'bp-row-label', 'Button size'));
     const r = el('input', 'bp-range');
