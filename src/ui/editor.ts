@@ -1,6 +1,6 @@
-import { expandStickers, placeSticker, stickerFrame, type Sticker } from '../model/sticker';
+import { canPlaceSticker, expandStickers, placeSticker, stickerFrame, type Sticker } from '../model/sticker';
 import { stickerFor } from '../storage/db';
-import { loadStickerAssets, openStickerLibrary, saveDrawingAsSticker } from './stickers';
+import { loadStickerAssets, openStickerLibrary, saveDrawingAsSticker, stickerSaveMessage } from './stickers';
 import { GestureTracker } from '../input/gestures';
 import { PenTracker, guardTouches } from '../input/pointer';
 import { FingerHold, FINGER_HOLD_MS, FINGER_HOLD_SLOP_PX } from '../input/finger-hold';
@@ -22,6 +22,7 @@ import { isVideoFile } from '../model/video-sampling';
 import { setScan } from '../model/scan';
 import {
   IDENTITY, isPlaced, type BrushId, type PaperType, type DrawingLayer, type DrawItem, type EraseItem, type FillEffect, type ImageLayer, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
+  type StickerLayer,
 } from '../model/types';
 import { decodeBitmap } from '../render/assets';
 import { drawItem, type AssetCache } from '../render/brushes';
@@ -39,7 +40,7 @@ import { openExportDialog } from './export-dialog';
 import { Popover } from './popover';
 import { SelectionOverlay } from './selection';
 import { FRAME_TAGS, TAG_COLORS, buildTimeline } from './timeline';
-import { frameThumb } from '../storage/thumb';
+import { frameThumb, paintLayers } from '../storage/thumb';
 import { imageEraseMatrix } from '../model/image-erase';
 import { SCHEMES, SCHEME_IDS, SCHEME_LABELS, applyScheme, loadScheme, saveScheme, type SchemeId } from './theme';
 import { alphaFactor, loadCurve, saveCurve, sizeFactor, type PressureCurve } from '../model/pressure';
@@ -270,7 +271,11 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   function pushGL(): void {
     let q = p;
     if (hiddenIds && hiddenIds.length) q = removeItems(q, p.activeLayerId, hiddenIds);
-    if (imagePreview) q = updateLayer(q, imagePreview.layerId, { transform: mul(imagePreview.m, (getLayer(p, imagePreview.layerId) as { transform: Mat2D }).transform) });
+    const moving = imagePreview ? getLayer(p, imagePreview.layerId) : undefined;
+    // A sticker being moved leaves the GL picture (re-rastering all its pieces every move is too slow on a tablet):
+    // the overlay shows a snapshot of it where it is going.
+    if (moving?.kind === 'sticker') q = { ...q, layers: q.layers.filter((l) => l.id !== moving.id) };
+    else if (imagePreview) q = updateLayer(q, imagePreview.layerId, { transform: mul(imagePreview.m, (moving as { transform: Mat2D }).transform) });
     dirty = true;
     // While exporting the editor's rasters are released (the export needs the memory); closing the dialog rebuilds them.
     if (exporting || glLost) return;
@@ -1264,7 +1269,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
           again: !!prev,
           run: async () => {
             const r = await saveDrawingAsSticker(full, (id) => deps.assets.blob?.(id), deps.assets);
-            say(!r ? 'Draw something first' : r.again ? 'Sticker updated' : 'Saved as a sticker');
+            say(stickerSaveMessage(r));
           },
         },
         onPick: (s) => void placeFromLibrary(s),
@@ -1274,13 +1279,14 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   /** Puts a library sticker in the drawing: its pictures are copied in, then it sits centered, ready to move. */
   async function placeFromLibrary(s: Sticker): Promise<void> {
     if (p.layers.length >= MAX_LAYERS) { say(`Layer limit reached (${MAX_LAYERS})`); return; }
+    if (!canPlaceSticker(p, s)) { say('This drawing has too many sticker pieces for another one'); return; }
     try {
       const { blobs, bitmaps } = await loadStickerAssets(s.id);
-      for (const [id, bmp] of bitmaps) {
-        if (closed || deps.assets.get(id)) { bmp.close(); continue; }
-        deps.assets.put(id, bmp);
-        const b = blobs.get(id);
-        if (b) deps.assets.putBlob?.(id, b);
+      for (const [id, b] of blobs) {
+        const bmp = bitmaps.get(id);
+        if (closed || deps.assets.get(id)) { bmp?.close(); continue; }
+        if (bmp) deps.assets.put(id, bmp);
+        deps.assets.putBlob?.(id, b); // kept even if it did not decode here, so the drawing's file still has it
       }
       if (closed) return;
       commitProject(placeSticker(p, s, newId()));
@@ -1678,6 +1684,14 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const ctx = octx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, overlay.width, overlay.height);
+    const moving = imagePreview ? getLayer(p, imagePreview.layerId) : undefined;
+    if (moving?.kind === 'sticker') {
+      ctx.save();
+      ctx.setTransform(...viewMatrix(view));
+      ctx.transform(...mul(imagePreview!.m, moving.transform));
+      ctx.drawImage(stickerGhost(moving), 0, 0, moving.w, moving.h);
+      ctx.restore();
+    }
     const skin = onionImage();
     if (skin) {
       ctx.save();
@@ -1703,6 +1717,20 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     }
     sel.draw(ctx);
     placeBar();
+  }
+
+  let ghost: { layer: StickerLayer; frame: number; canvas: OffscreenCanvas } | null = null;
+  /** A sticker as it shows now, drawn once at up to 1024 px (the overlay shows it while it is being moved). */
+  function stickerGhost(l: StickerLayer): OffscreenCanvas {
+    const frame = stickerFrame(l, stickerClock());
+    if (ghost && ghost.layer === l && ghost.frame === frame) return ghost.canvas;
+    const k = Math.min(1, 1024 / Math.max(l.w, l.h));
+    const W = Math.max(1, Math.round(l.w * k)), H = Math.max(1, Math.round(l.h * k));
+    const canvas = new OffscreenCanvas(W, H);
+    const one: StickerLayer = { ...l, transform: [W / l.w, 0, 0, H / l.h, 0, 0] };
+    paintLayers(canvas.getContext('2d')!, expandStickers({ ...p, layers: [one] }, stickerClock()), 1, W, H, deps.assets);
+    ghost = { layer: l, frame, canvas };
+    return canvas;
   }
 
   function drawLassoFill(ctx: OffscreenCanvasRenderingContext2D, pts: number[]): void {

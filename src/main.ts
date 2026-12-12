@@ -6,7 +6,7 @@ import '@fontsource/fredoka/latin-600.css';
 import '@fontsource/pixelify-sans/latin-500.css';
 import './ui/style.css';
 import type { Project } from './model/types';
-import { Autosaver, deleteAssetsExcept, deleteProject, getAssets, getSticker, getStickerAssets, loadProject, openDb, putAsset, requestPersistence, saveProject } from './storage/db';
+import { Autosaver, deleteAssetsExcept, deleteProject, getAssets, getSticker, getStickerAssets, loadProject, onDbOutdated, openDb, putAsset, requestPersistence, saveProject } from './storage/db';
 import { saveBoilFile } from './storage/file';
 import { idleThumbDue, makeThumb } from './storage/thumb';
 import { decodeBitmap } from './render/assets';
@@ -286,6 +286,11 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
   if (import.meta.env.DEV) (window as unknown as { __bp: unknown }).__bp = { get project() { return latest; }, bitmaps, assets };
 }
 
+onDbOutdated(() => {
+  // Drawings are safe in storage, but this copy of the app is older than it: saving here would fail.
+  bannerText.textContent = 'Boilpaint was updated. Reload this page to keep saving (your drawings are safe).';
+  banner.hidden = false;
+});
 openDb().then(
   () => { void requestPersistence(); },
   (e) => { console.error('storage unavailable', e); storageOk = false; },

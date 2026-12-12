@@ -9,7 +9,7 @@ const png = (n: number) => new Blob([new Uint8Array([n])]);
 test('stickers save with their pictures, replace on saving again, and delete cleanly', async () => {
   const src = createProject({ name: 'Cat', width: 100, height: 100, background: '#fff' });
   await saveProject(src);
-  const s1 = makeSticker(src, 'st1', 1);
+  const s1 = makeSticker(src, 'st1', 1)!;
   await saveSticker(s1, new Map([['a', png(1)], ['b', png(2)]]), png(9));
   expect((await listStickers()).map((x) => [x.name, x.rev, !!x.thumb])).toEqual([['Cat', 1, true]]);
   expect((await stickerFor(src.id))?.id).toBe('st1');
