@@ -26,6 +26,8 @@ import {
 } from '../model/types';
 import { decodeBitmap } from '../render/assets';
 import { drawItem, type AssetCache } from '../render/brushes';
+import { mergeLayout } from '../model/merge';
+import { drawOp } from '../render/torn';
 import { Compositor } from '../render/compositor';
 import { canvasToScreen, fitView, zoomAround, type View } from '../render/view';
 import { openImageImport } from './import-image';
@@ -645,7 +647,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       if (!items.length) continue;
       tg.globalCompositeOperation = 'source-over';
       tg.clearRect(0, 0, tmp.width, tmp.height);
-      for (const it of items) drawItem(tg, it, deps.assets);
+      for (const op of mergeLayout(items)) drawOp(tg, op, deps.assets);
       tg.globalCompositeOperation = 'source-in';
       tg.fillStyle = color;
       tg.fillRect(0, 0, tmp.width, tmp.height);
@@ -1582,7 +1584,11 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     }
     if (!item || (dismissPress && isTap(item))) return;
     commitProject(appendItem(p, layer.id, item));
-    if (item.kind !== 'erase') { palette.noteUsed(item.color); panelsColor(); }
+    if (item.kind !== 'erase') {
+      if ((item.kind === 'stroke' || item.kind === 'shape') && item.brush === 'torn2' && item.color2) palette.noteUsed(item.color2);
+      palette.noteUsed(item.color);
+      panelsColor();
+    }
   }
 
   /** True when an item's points all sit within a few screen pixels of each other. */
@@ -1616,7 +1622,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       const W = p.width, H = p.height;
       const c = new OffscreenCanvas(W, H);
       const g = c.getContext('2d', { willReadFrequently: true })!;
-      for (const it of layer.items) drawItem(g, it, deps.assets);
+      for (const op of mergeLayout(layer.items)) drawOp(g, op, deps.assets); // as shown: merged pieces are one shape
       const rgba = g.getImageData(0, 0, W, H).data;
       const flood = floodFill(rgba, W, H, x, y);
       if (!flood) return;

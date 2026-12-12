@@ -81,11 +81,13 @@ export function paintLayers(g: OffscreenCanvasRenderingContext2D, view: Project,
       continue;
     }
     if (l.items.length === 0) continue;
+    const ops = mergeLayout(l.items.map((it) => ({ ...it, transform: scaled(it.transform, k) })));
+    if (l.opacity >= 1) { for (const op of ops) drawOp(g, op, assets); continue; } // blends reach the layers below, as on the canvas
     layerCanvas ??= new OffscreenCanvas(w, h);
     const lg = layerCanvas.getContext('2d')!;
     lg.setTransform(1, 0, 0, 1, 0, 0);
     lg.clearRect(0, 0, w, h);
-    for (const op of mergeLayout(l.items.map((it) => ({ ...it, transform: scaled(it.transform, k) })))) drawOp(lg, op, assets);
+    for (const op of ops) drawOp(lg, op, assets);
     g.save();
     g.globalAlpha = l.opacity;
     g.drawImage(layerCanvas, 0, 0);

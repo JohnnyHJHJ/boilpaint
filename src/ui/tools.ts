@@ -47,6 +47,8 @@ const LABELS: Record<ToolId, string> = {
 };
 
 export { DEFAULT_INSIDE, INSIDE_BLENDS, validInside };
+/** Open panels that show the second color (a two-tone brush's inside swatches) listen for this on window. */
+export const SECOND_COLOR_EVENT = 'bp-second-color';
 
 export const DEFAULT_SETTINGS: AllSettings = {
   pencil: { size: 4, opacity: 1, boil: { type: 'boil', strength: 50 }, pSize: 60, pOpacity: 40, merge: false },
@@ -263,8 +265,19 @@ export function brushPanel(brush: BrushId | 'eraser', s: BrushSettings, color: s
   const root = el('div', 'bp-panel');
   const head = el('div', 'bp-panel-title', LABELS[brush]);
   root.appendChild(head);
-  const pv = preview(brush, s, sampleColor(color, cssVar('--bp-panel', '#ffffff'), cssVar('--bp-ink', '#3c2e5c')), pressure?.curve, undefined, undefined, color2) as HTMLCanvasElement & { redraw(): void };
+  let pv = preview(brush, s, sampleColor(color, cssVar('--bp-panel', '#ffffff'), cssVar('--bp-ink', '#3c2e5c')), pressure?.curve, undefined, undefined, color2) as HTMLCanvasElement & { redraw(): void };
   root.appendChild(pv);
+  if (brush === 'torn2') {
+    // the second color can change while this is open: the sample and the inside swatches follow it
+    const on = (e: Event) => {
+      if (!root.isConnected) { window.removeEventListener(SECOND_COLOR_EVENT, on); return; }
+      color2 = (e as CustomEvent<string>).detail;
+      const next = preview(brush, s, sampleColor(color, cssVar('--bp-panel', '#ffffff'), cssVar('--bp-ink', '#3c2e5c')), pressure?.curve, undefined, undefined, color2) as HTMLCanvasElement & { redraw(): void };
+      pv.replaceWith(next); pv = next;
+      root.querySelector('.bp-inside')?.replaceWith(insideSection(s, color2, changed));
+    };
+    window.addEventListener(SECOND_COLOR_EVENT, on);
+  }
   const changed = () => { pv.redraw(); onChange(); };
 
   const size = slider('Size', 0, SLIDER_STEPS, sizeToSlider(s.size), (v) => { s.size = sliderToSize(v); num.value = String(s.size); changed(); });

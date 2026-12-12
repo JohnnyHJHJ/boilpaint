@@ -1,9 +1,8 @@
-import { fillSpill, strokeSpill } from '../model/mixed-media';
 import { apply, itemBounds } from '../model/geometry';
 import type { Run, RunOp } from '../model/runs';
 import type { Item } from '../model/types';
 import type { AssetCache } from './brushes';
-import { drawOp, opItems } from './torn';
+import { drawOp, itemSpill, opItems } from './torn';
 
 /** x0 y0 x1 y1, integer canvas px, x1/y1 exclusive. */
 export type Box = [number, number, number, number];
@@ -42,7 +41,7 @@ export function appendedFrom(prev: readonly string[], next: readonly string[]): 
 /** Canvas box the ops can paint (or erase), brush width and stamp slop included; null if empty. Pure. */
 export function opsBounds(ops: readonly RunOp[], w: number, h: number): Box | null {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const it of ops.flatMap((o): Item[] => (o.kind === 'erase' ? [o] : opItems(o)))) {
+  for (const [op, it] of ops.flatMap((o): Array<[RunOp, Item]> => (o.kind === 'erase' ? [[o, o]] : opItems(o).map((i) => [o, i])))) {
     const t = it.transform;
     const sc = Math.max(Math.hypot(t[0], t[1]), Math.hypot(t[2], t[3]));
     if (it.kind === 'erase') {
@@ -55,8 +54,7 @@ export function opsBounds(ops: readonly RunOp[], w: number, h: number): Box | nu
     }
     const b = itemBounds(it);
     if (b.w <= 0 && b.h <= 0) continue;
-    const extra = it.kind === 'fill' ? fillSpill(it) : Math.max(0, sc - 1) * (it.size / 2) + 2
-      + strokeSpill(it.brush, it.size, it.kind === 'stroke' ? it.points : [...it.a, ...it.b]) * sc;
+    const extra = itemSpill(op, it);
     x0 = Math.min(x0, b.x - extra); y0 = Math.min(y0, b.y - extra);
     x1 = Math.max(x1, b.x + b.w + extra); y1 = Math.max(y1, b.y + b.h + extra);
   }
