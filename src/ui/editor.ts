@@ -1,5 +1,6 @@
 import { GestureTracker } from '../input/gestures';
 import { PenTracker, guardTouches } from '../input/pointer';
+import { FingerHold, FINGER_HOLD_MS, FINGER_HOLD_SLOP_PX } from '../input/finger-hold';
 import { floodFill, growFill } from '../model/flood';
 import { History } from '../model/history';
 import { mul, pointsBox } from '../model/geometry';
@@ -71,8 +72,8 @@ const HOLDS: Timing['hold'][] = [1, 2, 3, 4];
 const MIN_FRAMES = 2, MAX_FRAMES = 8;
 const DUP_OFFSET = 20; // canvas px a duplicate is nudged by
 const TAP_SLOP_PX = 6; // CSS px: a popover-dismissing press that moves less than this leaves no ink
-const HOLD_MS = 450; // pen held still this long at the start of a stroke picks a color instead
-const HOLD_SLOP_PX = 8; // CSS px the pen may wander and still count as held
+const HOLD_MS = FINGER_HOLD_MS; // pen held still this long at the start of a stroke picks a color instead (same as a finger)
+const HOLD_SLOP_PX = FINGER_HOLD_SLOP_PX; // CSS px the pen may wander and still count as held
 const SIZE_SLIDE_PX = 400; // CSS px of three-finger slide that covers the whole size range
 const SLIDER_STEPS = 1000; // matches tools.ts sliderToSize
 
@@ -1385,7 +1386,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       else live.preview.render(ctx, t, live.predicted); // incremental: only the new segment is drawn each frame
     }
     if (live?.kind === 'lassofill') drawLassoFill(ctx, live.points);
-    if (live?.kind === 'pick' && pickPos) drawLoupe(ctx, pickPos);
+    if ((live?.kind === 'pick' || fingerHold.picking) && pickPos) drawLoupe(ctx, pickPos);
     if (sizing) drawSizeRing(ctx, null, settings[sizing.key].size, true);
     else if (!live && hoverAt) {
       const key = sizeKey();
@@ -1484,14 +1485,40 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     return isBrush(tool) ? tool : lastBrush;
   }
 
+  /** Screen (client px) to canvas coordinates. */
+  function canvasAt(cx: number, cy: number): [number, number] {
+    const r = stage.getBoundingClientRect();
+    const sx = (cx - r.left) * dpr, sy = (cy - r.top) * dpr;
+    const c = Math.cos(view.rotation) / view.scale, s = Math.sin(view.rotation) / view.scale;
+    const dx = sx - view.tx, dy = sy - view.ty;
+    return [c * dx + s * dy, -s * dx + c * dy];
+  }
+
+  // One finger held still picks a color: the loupe follows the finger, lifting keeps the color.
+  const fingerHold = new FingerHold();
+  const touchIds = new Set<number>();
+  let fingerTimer = 0;
+  function startFingerPick(): void {
+    const at = fingerHold.start;
+    if (closed || exporting || !at) return;
+    const [x, y] = canvasAt(at[0], at[1]);
+    if (x < 0 || y < 0 || x >= p.width || y >= p.height) { fingerHold.cancel(); return; } // off the artboard: stays a pan
+    if (!fingerHold.due(performance.now() + 1)) return; // +1: a timer may land a hair before the event clock says 450 ms
+    gesture.cancel(); // the held finger is no longer a pan, and lifting it is no tap
+    pickPos = null;
+    pickAt(x, y);
+    overlayDirty = true;
+    try { navigator.vibrate?.(12); } catch { /* no vibration */ }
+  }
+  function endFingerPick(): void {
+    clearTimeout(fingerTimer);
+    fingerHold.cancel();
+    if (pickPos && live?.kind !== 'pick') { pickPos = null; }
+    overlayDirty = true;
+  }
+
   const tracker = new PenTracker(stage, {
-    toCanvas: (cx, cy) => {
-      const r = stage.getBoundingClientRect();
-      const sx = (cx - r.left) * dpr, sy = (cy - r.top) * dpr;
-      const c = Math.cos(view.rotation) / view.scale, s = Math.sin(view.rotation) / view.scale;
-      const dx = sx - view.tx, dy = sy - view.ty;
-      return [c * dx + s * dy, -s * dx + c * dy];
-    },
+    toCanvas: canvasAt,
     isEraserTool: () => tool === 'eraser',
     onStrokeStart,
     onStrokeMove,
@@ -1501,11 +1528,28 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     onHover: (x, y) => { hoverAt = [x, y]; overlayDirty = true; },
     onHoverEnd: () => { if (hoverAt) { hoverAt = null; overlayDirty = true; } },
     onTouch: (kind, id, x, y, t) => {
-      if (exporting) { gesture.cancel(); return; } // no undo/redo taps or pinches under the export dialog
-      if (kind === 'down') { popover.close(); gesture.down(id, x, y, t); }
-      else if (kind === 'move') gesture.move(id, x, y, t);
-      else if (kind === 'cancel') gesture.cancel();
-      else {
+      if (kind === 'up' || kind === 'cancel') touchIds.delete(id); // always, so a finger lifted under a dialog can't stick
+      if (exporting) { gesture.cancel(); endFingerPick(); return; } // no undo/redo taps or pinches under the export dialog
+      if (kind === 'down') {
+        popover.close();
+        touchIds.add(id);
+        if (fingerHold.down(id, x, y, t, touchIds.size)) {
+          clearTimeout(fingerTimer);
+          fingerTimer = window.setTimeout(startFingerPick, FINGER_HOLD_MS);
+        }
+        if (!fingerHold.picking) gesture.down(id, x, y, t);
+        return;
+      }
+      if (kind === 'move') {
+        if (fingerHold.move(id, x, y) === 'pick') { pickAt(...canvasAt(x, y)); overlayDirty = true; }
+        else if (!fingerHold.picking) gesture.move(id, x, y, t);
+        return;
+      }
+      touchIds.delete(id);
+      if (kind === 'cancel') { gesture.cancel(); endFingerPick(); return; }
+      if (fingerHold.up(id)) { endFingerPick(); return; }
+      if (fingerHold.picking) return; // another finger lifted mid-pick
+      {
         const ev = gesture.up(id, t);
         if (ev === 'undo') undo();
         else if (ev === 'redo') redo();
