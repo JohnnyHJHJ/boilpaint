@@ -3,6 +3,8 @@ import { newId } from '../model/project';
 import type { AnimFps, Project, VideoLayer } from '../model/types';
 import { clampStart, estimateBytes, maxEnd, sampleSize, sampleTimes } from '../model/video-sampling';
 import { videoLayerFor } from '../model/video';
+import { PLACE_LABELS, type PlaceMode } from '../model/presets';
+import { PLACE_MODES } from './import-image';
 import { decodeFrames, probeVideo } from '../media/video-decode';
 import type { EditorAssets } from './editor';
 import { button, modal } from './projects';
@@ -24,7 +26,8 @@ export async function openVideoImport(file: Blob, p: Project, assets: EditorAsse
   try { info = await probeVideo(file); } catch (e) { console.error('video probe failed', e); opts.say('That video did not open'); return null; }
   if (!Number.isFinite(info.duration) || info.duration <= 0 || !info.width || !info.height) { opts.say('That video did not open'); return null; }
   if (info.duration < 1 / ANIM_FPS[ANIM_FPS.length - 1]) { opts.say('That clip is too short'); return null; }
-  const [w, h] = sampleSize(info.width, info.height, info.rotation, p.width, p.height);
+  let mode: PlaceMode = 'fit';
+  let [w, h] = sampleSize(info.width, info.height, info.rotation, p.width, p.height, mode);
   const duration = info.duration;
 
   return new Promise((resolve) => {
@@ -55,6 +58,12 @@ export async function openVideoImport(file: Blob, p: Project, assets: EditorAsse
     box.appendChild(el('div', 'bp-row-label bp-sub', 'Frame rate'));
     const fpsLabels = Object.fromEntries(ANIM_FPS.map((f) => [String(f), String(f)])) as Record<string, string>;
     box.appendChild(chips(ANIM_FPS.map(String), fpsLabels, String(fps), (v) => { fps = +v as AnimFps; update(); }));
+    box.appendChild(el('div', 'bp-row-label bp-sub', 'Size on the canvas'));
+    box.appendChild(chips<PlaceMode>(PLACE_MODES, PLACE_LABELS, mode, (m) => {
+      mode = m;
+      [w, h] = sampleSize(info.width, info.height, info.rotation, p.width, p.height, mode);
+      update();
+    }));
     const summary = el('p', 'bp-vimport-sum');
     const note = el('p', 'bp-note');
     const warn = el('p', 'bp-note bp-warn');
@@ -115,7 +124,7 @@ export async function openVideoImport(file: Blob, p: Project, assets: EditorAsse
         }, importing.signal);
         const frames = ids.filter(Boolean);
         if (!frames.length) throw new Error('no frames decoded');
-        finish({ layer: videoLayerFor(p, w, h, frames), fps });
+        finish({ layer: videoLayerFor(p, w, h, frames, mode), fps });
       } catch (err) {
         if ((err as Error).name === 'AbortError') { finish(null); return; }
         console.error('video import failed', err);

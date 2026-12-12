@@ -23,7 +23,7 @@ import { decodeBitmap } from '../render/assets';
 import { drawItem, type AssetCache } from '../render/brushes';
 import { Compositor } from '../render/compositor';
 import { canvasToScreen, fitView, zoomAround, type View } from '../render/view';
-import { importImage } from './import-image';
+import { openImageImport } from './import-image';
 import { MAX_LAYERS, openLayersPanel, type LayersCtx } from './layers-panel';
 import { buildStudio, type Studio } from './studio';
 import { buildCompact, type Compact } from './compact';
@@ -1041,8 +1041,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   async function importFile(f: Blob): Promise<void> {
     if (isVideoFile(f as File)) { await importVideo(f); return; }
     try {
-      const layer = await importImage(f, p, deps.assets);
-      if (closed) return;
+      if (p.layers.length >= MAX_LAYERS) { say('Layer limit reached'); return; }
+      const layer = await openImageImport(f, p, deps.assets);
+      if (!layer || closed) return;
       if (p.layers.length >= MAX_LAYERS) { say('Layer limit reached'); return; }
       commitProject(addImageLayer(p, layer));
     } catch (err) {

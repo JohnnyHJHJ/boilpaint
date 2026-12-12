@@ -62,3 +62,26 @@ describe('imageEraseMatrix', () => {
     expect(x).toBeCloseTo(30); expect(y).toBeCloseTo(10);
   });
 });
+
+import { sampleSize } from '../../src/model/video-sampling';
+import { videoLayerFor } from '../../src/model/video';
+import { createProject } from '../../src/model/project';
+
+describe('video placement', () => {
+  test('frames are decoded no bigger than the source', () => {
+    expect(sampleSize(640, 360, 0, 1920, 1080, 'fit')).toEqual([640, 360]);
+    expect(sampleSize(3840, 2160, 0, 1920, 1080, 'fit')).toEqual([1920, 1080]);
+  });
+  test('fill decodes at the size it shows, capped by the source', () => {
+    expect(sampleSize(1920, 1080, 0, 1080, 1920, 'fill')).toEqual([1920, 1080]);
+  });
+  test('a small clip with fit fills the canvas width', () => {
+    const p = createProject({ name: 'v', width: 1920, height: 1080, background: '#fff' });
+    const l = videoLayerFor(p, 640, 360, ['a'], 'fit');
+    expect([l.w, l.h, l.transform[4], l.transform[5]]).toEqual([1920, 1080, 0, 0]);
+  });
+  test('without a mode it behaves as before (never enlarged)', () => {
+    const p = createProject({ name: 'v', width: 1920, height: 1080, background: '#fff' });
+    expect(videoLayerFor(p, 640, 360, ['a']).w).toBe(640);
+  });
+});

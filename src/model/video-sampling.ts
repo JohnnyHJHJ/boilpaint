@@ -1,5 +1,5 @@
 import { MAX_ANIM_FRAMES } from './anim';
-import { fitImageSize } from './presets';
+import { fitImageSize, placeSize, type PlaceMode } from './presets';
 import type { AnimFps } from './types';
 
 /** The clip times (seconds) sampled for a trim of start..end at `fps`, at most `max`. Empty when nothing fits. */
@@ -19,10 +19,16 @@ export function maxEnd(start: number, fps: AnimFps, duration: number, max = MAX_
   return Math.min(duration, start + max / fps);
 }
 
-/** Frame size for a clip of w x h (stored with `rotation`), fitted inside the canvas, never upscaled. */
-export function sampleSize(w: number, h: number, rotation: 0 | 90 | 180 | 270, canvasW: number, canvasH: number): [number, number] {
+/**
+ * Frame size for a clip of w x h (stored with `rotation`): the size it shows at on the canvas under `mode`, but never
+ * bigger than the clip itself (an enlarged clip is decoded at its own size and drawn bigger).
+ */
+export function sampleSize(w: number, h: number, rotation: 0 | 90 | 180 | 270, canvasW: number, canvasH: number,
+  mode: PlaceMode = 'original'): [number, number] {
   const [dw, dh] = rotation === 90 || rotation === 270 ? [h, w] : [w, h];
-  return fitImageSize(dw, dh, canvasW, canvasH);
+  if (mode === 'original') return fitImageSize(dw, dh, canvasW, canvasH);
+  const k = Math.min(1, placeSize(dw, dh, canvasW, canvasH, mode).w / dw);
+  return [Math.round(dw * k), Math.round(dh * k)];
 }
 
 /** Rough storage for `frames` JPEG frames of w x h. */
