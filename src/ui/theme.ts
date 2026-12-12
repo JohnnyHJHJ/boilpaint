@@ -13,10 +13,10 @@ export const SCHEME_LABELS: Record<SchemeId, string> = { plum: 'Plum', apricot: 
 export interface Scheme { bg: string; dot: string; panel: string; line: string; line2: string; ink: string; mute: string; accent: string; accentSoft: string }
 
 export const SCHEMES: Record<SchemeId, Scheme> = {
-  plum: { bg: '#e2d8f3', dot: '#cdbdeb', panel: '#f7f3fb', line: '#d6c8ee', line2: '#8a75b5', ink: '#3c2e5c', mute: '#6a5c8a', accent: '#8a6cc4', accentSoft: '#ece4f8' },
-  apricot: { bg: '#f6dcc4', dot: '#eac3a2', panel: '#fff6ec', line: '#ecd0b4', line2: '#b47a4e', ink: '#5a3a22', mute: '#87603f', accent: '#c8743c', accentSoft: '#fbe6d2' },
-  sky: { bg: '#cfe2f1', dot: '#b4cfe6', panel: '#f3f8fc', line: '#c4d8ea', line2: '#5f86aa', ink: '#27445e', mute: '#4a6a88', accent: '#4f8fc4', accentSoft: '#dcebf7' },
-  rose: { bg: '#f3d6dc', dot: '#e8bcc6', panel: '#fdf4f6', line: '#ecc8d0', line2: '#a8667a', ink: '#5a2a38', mute: '#8a4f60', accent: '#c9607e', accentSoft: '#f8e1e7' },
+  plum: { bg: '#e2d8f3', dot: '#cdbdeb', panel: '#f7f3fb', line: '#d6c8ee', line2: '#8a75b5', ink: '#3c2e5c', mute: '#665884', accent: '#8266b8', accentSoft: '#ece4f8' },
+  apricot: { bg: '#f6dcc4', dot: '#eac3a2', panel: '#fff6ec', line: '#ecd0b4', line2: '#b47a4e', ink: '#5a3a22', mute: '#7f5a3b', accent: '#aa6333', accentSoft: '#fbe6d2' },
+  sky: { bg: '#cfe2f1', dot: '#b4cfe6', panel: '#f3f8fc', line: '#c4d8ea', line2: '#5f86aa', ink: '#27445e', mute: '#466480', accent: '#4278a5', accentSoft: '#dcebf7' },
+  rose: { bg: '#f3d6dc', dot: '#e8bcc6', panel: '#fdf4f6', line: '#ecc8d0', line2: '#a8667a', ink: '#5a2a38', mute: '#894e5f', accent: '#b55671', accentSoft: '#f8e1e7' },
 };
 
 export const THEME_KEY = 'boilpaint.theme.v1';

@@ -3,9 +3,10 @@ import type { BoilType, BrushId } from '../model/types';
 import { colorSetView } from './palette-panel';
 import { ICONS } from './icons';
 import type { StudioHost } from './studio';
+import { cssVar } from './theme';
 import {
   BOIL_LABELS, BOIL_TYPES, BRUSHES, BRUSH_LABELS, DRAWING_BRUSHES, MAX_STRENGTH, MIXED_BRUSHES, NO_PRESSURE_BRUSHES, SHAPE_LABELS,
-  brushTile, clampSize, el, groupOf, iconButton, isBrush,
+  RepaintGate, brushTile, clampSize, el, groupOf, iconButton, isBrush,
   sizeToSlider, sliderToSize, toolLabel, type SettingsKey, type ShapeKind, type ToolId,
 } from './tools';
 
@@ -181,6 +182,7 @@ export function buildCompact(host: CompactHost): Compact {
     for (const [s, c] of lassoBtns) c.classList.toggle('on', s === host.lassoLook());
     brushRow.hidden = !borrows;
     for (const [b, c] of brushBtns) c.classList.toggle('active', b === host.lastBrush());
+    paintRows();
     const st = k ? host.settings[k] : null;
     const isEraser = k === 'eraser';
     title.textContent = !k ? toolLabel(t) : isEraser ? 'Eraser' : borrows ? `${toolLabel(t)} · ${BRUSH_LABELS[k as BrushId]}` : BRUSH_LABELS[k as BrushId];
@@ -207,10 +209,16 @@ export function buildCompact(host: CompactHost): Compact {
   }
 
   const refreshTool = show;
+  /** Redraw a row's samples only when it is showing and the color or scheme changed since its last paint. */
+  const mixedGate = new RepaintGate(), brushGate = new RepaintGate();
+  function paintRows(): void {
+    const k = `${host.color()}|${cssVar('--bp-panel', '')}`;
+    if (!mixedRow.hidden && mixedGate.changed(k)) for (const [, c] of mixedBtns) repaint(c);
+    if (!brushRow.hidden && brushGate.changed(k)) for (const [, c] of brushBtns) repaint(c);
+  }
   function refreshColor(): void {
     current.style.background = host.color();
-    for (const [, c] of mixedBtns) repaint(c);
-    for (const [, c] of brushBtns) repaint(c);
+    paintRows();
     sets.mark();
   }
   refreshTool();

@@ -221,9 +221,16 @@ export function preview(brush: BrushId | 'eraser', s: BrushSettings, color: stri
   return c;
 }
 
+/** Remembers the last key it saw, so callers redraw only when something changed. */
+export class RepaintGate {
+  private last: string | null = null;
+  changed(key: string): boolean { if (key === this.last) return false; this.last = key; return true; }
+  reset(): void { this.last = null; }
+}
+
 /** The color a brush sample is drawn in: the current color, or the ink when that would vanish on the tile. */
 export function sampleColor(color: string, tileBg: string, ink: string): string {
-  return contrast(color, tileBg) < 1.6 ? ink : color;
+  return contrast(color, tileBg) < 1.2 ? ink : color;
 }
 
 /** A brush picker tile: the brush's sample stroke first, its name small underneath (or only as a tooltip). */

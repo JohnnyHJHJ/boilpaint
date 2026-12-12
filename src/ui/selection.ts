@@ -198,7 +198,7 @@ export class SelectionOverlay {
       }
       ctx.closePath();
       ctx.save();
-      ctx.fillStyle = cssVar('--bp-accent', '#8a6cc4');
+      ctx.fillStyle = cssVar('--bp-accent', '#8266b8');
       ctx.globalAlpha *= 0.08;
       ctx.fill();
       ctx.restore();
@@ -239,7 +239,7 @@ export class SelectionOverlay {
       ctx.fillStyle = fill;
       ctx.fill();
       ctx.lineWidth = 2.5 * dpr;
-      ctx.strokeStyle = cssVar('--bp-accent', '#8a6cc4');
+      ctx.strokeStyle = cssVar('--bp-accent', '#8266b8');
       ctx.stroke();
     };
     for (const p of sq) dot(p, 9, '#fff');

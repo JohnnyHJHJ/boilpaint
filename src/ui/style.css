@@ -1,7 +1,7 @@
 :root {
   /* colors: set by applyScheme (src/ui/theme.ts); these are Plum, in case it hasn't run */
   --bp-bg: #e2d8f3; --bp-dot: #cdbdeb; --bp-panel: #f7f3fb; --bp-line: #d6c8ee; --bp-line2: #8a75b5;
-  --bp-ink: #3c2e5c; --bp-soft: #6a5c8a; --bp-accent: #8a6cc4; --bp-accent-soft: #ece4f8; --bp-on-accent: #ffffff;
+  --bp-ink: #3c2e5c; --bp-soft: #665884; --bp-accent: #8266b8; --bp-accent-soft: #ece4f8; --bp-on-accent: #ffffff;
   --bp-rail: var(--bp-panel);
   --bp-field: color-mix(in srgb, var(--bp-panel) 45%, #ffffff); /* lighter cards inside panels */
   --bp-shadow: none;
@@ -722,3 +722,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 .bp-c-mini.bp-btile { width: auto; height: auto; padding: 2px; }
 .bp-c-mini .bp-preview { aspect-ratio: 40 / 18; }
 .bp-c-brushes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; }
+
+/* accent text on accent-soft was too faint: ink reads in every scheme */
+.bp-press-state, .bp-preset.on { color: var(--bp-ink); }

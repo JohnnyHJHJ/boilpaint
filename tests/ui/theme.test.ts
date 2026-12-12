@@ -50,7 +50,9 @@ describe('contrast', () => {
       expect(contrast(s.ink, s.bg), `${id} ink/bg`).toBeGreaterThanOrEqual(4.5);
       expect(contrast(s.mute, s.panel), `${id} mute/panel`).toBeGreaterThanOrEqual(4.5);
       expect(contrast(s.line2, s.panel), `${id} line2/panel`).toBeGreaterThanOrEqual(3);
-      expect(contrast('#ffffff', s.accent), `${id} white/accent`).toBeGreaterThanOrEqual(3);
+      expect(contrast('#ffffff', s.accent), `${id} white/accent`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(s.ink, s.accentSoft), `${id} ink/accentSoft`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(s.mute, s.bg), `${id} mute/bg`).toBeGreaterThanOrEqual(4.5);
     }
   });
 });
