@@ -1,3 +1,4 @@
+import { expandStickers, stickerKeyAt } from '../model/sticker';
 import { GIFEncoder, applyPalette, quantize } from 'gifenc';
 import { animFrameAt, animOf, atFrame, exportLoopFrames, frameCount } from '../model/anim';
 import { videoAssetsAt } from '../model/video';
@@ -21,7 +22,7 @@ export function gifSize(w: number, h: number): [number, number] {
   return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
 }
 
-export interface GifImage { cel: number; boil: number; delay: number /* 1/100 s */ }
+export interface GifImage { cel: number; boil: number; sk: string /* animated stickers' frames */; t: number /* seconds */; delay: number /* 1/100 s */ }
 
 /**
  * One full loop (boil and animation together) as GIF images: one per change of what's shown, each held for its
@@ -36,11 +37,13 @@ export function gifImages(p: Project): GifImage[] {
   for (let v = 0; v <= loop; v++) {
     const cel = cels > 1 ? animFrameAt(v, anim) : 0;
     const boil = boilFrameAt(v, p.timing);
-    if (v === loop || (v > start && (cel !== out[out.length - 1]?.cel || boil !== out[out.length - 1]?.boil))) {
+    const sk = stickerKeyAt(p, v / VIDEO_FPS);
+    const last = out[out.length - 1];
+    if (v === loop || (v > start && (cel !== last?.cel || boil !== last?.boil || sk !== last?.sk))) {
       out[out.length - 1].delay = Math.max(2, cs(v) - cs(start));
       start = v;
     }
-    if (v < loop && v === start) out.push({ cel, boil, delay: 0 });
+    if (v < loop && v === start) out.push({ cel, boil, sk, t: v / VIDEO_FPS, delay: 0 });
   }
   return out;
 }
@@ -49,30 +52,30 @@ const abortError = () => new DOMException('Export cancelled', 'AbortError');
 const nextTask = () => new Promise<void>((r) => setTimeout(r, 0));
 
 /** One full loop as an endlessly looping GIF, sharing one palette (so colors don't flicker). Rejects with AbortError on abort. */
-export async function exportGif(p: Project, assets: AssetCache, onProgress: (f: number) => void, signal: AbortSignal): Promise<Blob> {
+export async function exportGif(p: Project, assets: AssetCache, onProgress: (f: number) => void, signal: AbortSignal, opts: { transparent?: boolean } = {}): Promise<Blob> {
+  const clear = !!opts.transparent; // see-through: one palette entry stays fully transparent
   if (signal.aborted) throw abortError();
   const images = gifImages(p);
   if (images.length > GIF_MAX_IMAGES) throw new Error('GIF too long');
   const [w, h] = gifSize(p.width, p.height);
-  const frames = Math.max(1, Math.floor(p.timing.frames));
   await assets.ensure?.(videoAssetsAt(p, 0));
   const { gl, comp } = exportCompositor(p, assets);
   const out = new OffscreenCanvas(w, h);
-  const ctx = out.getContext('2d', { willReadFrequently: true, alpha: false })!;
+  const ctx = out.getContext('2d', { willReadFrequently: true, alpha: clear })!;
   ctx.imageSmoothingQuality = 'high';
-  const cache = new Map<number, Uint8ClampedArray>(); // cel × boil -> pixels, least recently used first
+  const cache = new Map<string, Uint8ClampedArray>(); // cel × boil -> pixels, least recently used first
   const keep = Math.max(2, Math.floor(KEEP_BYTES / (w * h * 4)));
-  let shownCel = 0;
-  const pixelsOf = async (cel: number, boil: number): Promise<Uint8ClampedArray> => {
-    const key = cel * frames + boil;
+  let shown = '0|';
+  const pixelsOf = async ({ cel, boil, sk, t }: GifImage): Promise<Uint8ClampedArray> => {
+    const key = `${cel}|${boil}|${sk}`;
     const hit = cache.get(key);
     if (hit) { cache.delete(key); cache.set(key, hit); return hit; }
-    if (cel !== shownCel) { await assets.ensure?.(videoAssetsAt(p, cel)); comp.setProject(atFrame(p, cel), assets); shownCel = cel; }
+    if (`${cel}|${sk}` !== shown) { await assets.ensure?.(videoAssetsAt(p, cel)); comp.setProject(expandStickers(atFrame(p, cel), t), assets); shown = `${cel}|${sk}`; }
     comp.render(boil, null, { cel, sheet: true });
     if (comp.isLost()) throw new ContextLostError();
     const bmp = gl.transferToImageBitmap();
-    ctx.fillStyle = p.background;
-    ctx.fillRect(0, 0, w, h);
+    if (clear) ctx.clearRect(0, 0, w, h);
+    else { ctx.fillStyle = p.background; ctx.fillRect(0, 0, w, h); }
     ctx.drawImage(bmp, 0, 0, w, h);
     bmp.close();
     const px = ctx.getImageData(0, 0, w, h).data;
@@ -87,20 +90,25 @@ export async function exportGif(p: Project, assets: AssetCache, onProgress: (f: 
     const sample = new Uint8Array(Math.ceil((w * h) / per) * 4 * picks.length);
     let n = 0;
     for (const i of picks) {
-      const px = await pixelsOf(images[i].cel, images[i].boil);
-      for (let k = 0; k < w * h; k += per) { const o = k * 4; sample[n++] = px[o]; sample[n++] = px[o + 1]; sample[n++] = px[o + 2]; sample[n++] = 255; }
+      const px = await pixelsOf(images[i]);
+      for (let k = 0; k < w * h; k += per) { const o = k * 4; sample[n++] = px[o]; sample[n++] = px[o + 1]; sample[n++] = px[o + 2]; sample[n++] = clear ? px[o + 3] : 255; }
       if (signal.aborted) throw abortError();
       await nextTask();
     }
-    const palette = quantize(sample.subarray(0, n), 256, { format: 'rgb565' });
+    const fmt = clear ? 'rgba4444' : 'rgb565';
+    const palette = quantize(sample.subarray(0, n), 256, clear ? { format: fmt, oneBitAlpha: true } : { format: fmt });
+    const clearIndex = clear ? palette.findIndex((c) => c[3] === 0) : -1; // -1: nothing see-through after all
     onProgress(0.1);
 
     const enc = GIFEncoder();
     for (let i = 0; i < images.length; i++) {
       if (signal.aborted) throw abortError();
       const im = images[i];
-      const index = applyPalette(await pixelsOf(im.cel, im.boil), palette, 'rgb565');
-      enc.writeFrame(index, w, h, { palette: i === 0 ? palette : undefined, delay: im.delay * 10, repeat: 0 });
+      const index = applyPalette(await pixelsOf(im), palette, fmt);
+      enc.writeFrame(index, w, h, {
+        palette: i === 0 ? palette : undefined, delay: im.delay * 10, repeat: 0,
+        ...(clearIndex >= 0 ? { transparent: true, transparentIndex: clearIndex, dispose: 2 } : {}),
+      });
       onProgress(0.1 + ((i + 1) / images.length) * 0.9);
       await nextTask();
     }

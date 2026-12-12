@@ -163,6 +163,7 @@ export class Compositor {
     const animated = new Map<string, number>(); // animated layer id -> frame count
     for (const layer of p.layers) {
       if (!layer.visible) continue; // hidden layers hold no rasters or textures; showing one rebuilds it
+      if (layer.kind === 'sticker') continue; // callers expand stickers first (expandStickers)
       if (isPicture(layer)) {
         liveAssets.add(layer.asset);
         if (!this.images.has(layer.asset)) {

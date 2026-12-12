@@ -1,3 +1,4 @@
+import { expandStickers, stickerLoops } from './sticker';
 import { loopVideoFrames } from './timing';
 import { VIDEO_FPS, type Anim, type AnimFps, type DrawingLayer, type FrameTag, type Item, type Layer, type Project, type VideoLayer } from './types';
 
@@ -39,8 +40,17 @@ const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
 export function exportLoopFrames(p: Project): number {
   const a = animOf(p);
   const anim = a.count * animHold(a);
-  return a.count > 1 && anim > loopVideoFrames(p.timing) ? anim : projectLoopFrames(p);
+  let n = a.count > 1 && anim > loopVideoFrames(p.timing) ? anim : projectLoopFrames(p);
+  // Animated stickers loop on their own: cover whole loops of each, unless that runs past STICKER_LOOP_CAP.
+  for (const s of stickerLoops(p)) {
+    const both = (n / gcd(n, s)) * s;
+    if (both <= STICKER_LOOP_CAP) n = both;
+    else n = Math.max(n, s);
+  }
+  return n;
 }
+/** Longest export loop (video frames) made to fit animated stickers: 30 s. */
+export const STICKER_LOOP_CAP = 24 * 30;
 
 /** True when exports repeat passes of the animation rather than whole boil loops. */
 export const exportsByPass = (p: Project): boolean => exportLoopFrames(p) !== projectLoopFrames(p);
@@ -221,7 +231,7 @@ export function setAnim(p: Project, patch: Partial<Anim>): Project {
 
 /** True when any frame of any layer has something on it. */
 export function layerHasContent(l: Layer): boolean {
-  if (l.kind === 'image' || l.kind === 'video') return true;
+  if (l.kind !== 'drawing') return true;
   return l.items.length > 0 || (isAnimated(l) && l.frames.some((f) => f.length > 0));
 }
 
@@ -257,10 +267,11 @@ export function sanitizeAnim(p: Project): Project {
  */
 export function frameSig(p: Project, f: number): unknown[] {
   const sig: unknown[] = [p.background, p.width, p.height];
-  const v = atFrame(p, f);
+  const v = expandStickers(atFrame(p, f), f / animOf(p).fps);
   for (const l of v.layers) {
     sig.push(l.visible, l.opacity);
     if (l.kind === 'drawing') sig.push(l.items);
+    else if (l.kind === 'sticker') sig.push(l);
     else sig.push(l.asset, l.transform, l.w, l.h);
   }
   return sig;

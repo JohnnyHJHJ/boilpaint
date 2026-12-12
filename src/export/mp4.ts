@@ -1,6 +1,7 @@
+import { expandStickers, stickerKeyAt } from '../model/sticker';
 import { BufferTarget, CanvasSource, Mp4OutputFormat, Output, Quality, canEncodeVideo } from 'mediabunny';
 import { evenSize } from '../model/presets';
-import { animFrameAt, animOf, atFrame, exportLoopFrames, frameCount } from '../model/anim';
+import { animFrameAt, animHold, animOf, atFrame, exportLoopFrames, frameCount } from '../model/anim';
 import { videoAssetsAt } from '../model/video';
 import { boilFrameAt, roundExportLength } from '../model/timing';
 import { VIDEO_FPS, type Project } from '../model/types';
@@ -70,7 +71,7 @@ const nextTask = () => new Promise<void>((r) => setTimeout(r, 0));
 export function exportCompositor(p: Project, assets: AssetCache): { gl: OffscreenCanvas; comp: Compositor } {
   const gl = new OffscreenCanvas(p.width, p.height); // view null renders 1:1 only at this exact buffer size
   const comp = new Compositor(gl);
-  try { comp.setProject(atFrame(p, 0), assets); } catch (e) { comp.dispose(); throw e; } // e.g. over the GPU texture limit
+  try { comp.setProject(expandStickers(atFrame(p, 0), 0), assets); } catch (e) { comp.dispose(); throw e; } // e.g. over the GPU texture limit
   if (comp.isLost()) { comp.dispose(); throw new ContextLostError(); }
   return { gl, comp };
 }
@@ -88,8 +89,8 @@ export async function exportMp4(p: Project, assets: AssetCache, seconds: number,
   const frames = Math.max(1, Math.floor(p.timing.frames));
   const anim = animOf(p), cels = frameCount(p);
   const keep = frameCacheSize(frames * cels, p.width, p.height);
-  const bitmaps = new Map<number, ImageBitmap>(); // animation frame × boil frame -> render, least recently used first
-  let shownCel = 0; // the animation frame the export compositor holds
+  const bitmaps = new Map<string, ImageBitmap>(); // animation frame × boil frame × sticker frames -> render, least recently used first
+  let shown = '0|'; // the animation frame (and sticker frames) the export compositor holds
   let comp: Compositor | null = null;
   let output: Output | null = null;
   let started = false;
@@ -113,11 +114,12 @@ export async function exportMp4(p: Project, assets: AssetCache, seconds: number,
       if (signal.aborted) throw abortError();
       const bf = boilFrameAt(f, p.timing);
       const cel = cels > 1 ? animFrameAt(f, anim) : 0;
-      const key = cel * frames + bf;
+      const t = f / VIDEO_FPS, sk = stickerKeyAt(p, t);
+      const key = `${cel}|${bf}|${sk}`;
       let bmp = bitmaps.get(key);
       if (bmp) { bitmaps.delete(key); bitmaps.set(key, bmp); }
       else {
-        if (cel !== shownCel) { await assets.ensure?.(videoAssetsAt(p, cel)); comp.setProject(atFrame(p, cel), assets); shownCel = cel; }
+        if (`${cel}|${sk}` !== shown) { await assets.ensure?.(videoAssetsAt(p, cel)); comp.setProject(expandStickers(atFrame(p, cel), t), assets); shown = `${cel}|${sk}`; }
         comp.render(bf, null, { cel, sheet: true });
         if (comp.isLost()) throw new ContextLostError();
         bmp = ex.gl.transferToImageBitmap();
@@ -158,7 +160,7 @@ export async function exportPng(p: Project, assets: AssetCache, boilFrame = 0, c
   await assets.ensure?.(videoAssetsAt(p, cel));
   const { gl, comp } = exportCompositor(p, assets);
   try {
-    if (cel) comp.setProject(atFrame(p, cel), assets);
+    if (cel) comp.setProject(expandStickers(atFrame(p, cel), (cel * animHold(animOf(p))) / VIDEO_FPS), assets);
     comp.render(boilFrame, null, { cel, sheet: true });
     if (comp.isLost()) throw new ContextLostError();
     const bmp = gl.transferToImageBitmap();

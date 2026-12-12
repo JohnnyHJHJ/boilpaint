@@ -4,11 +4,13 @@ import type { Item, Project } from './types';
 export function referencedAssets(p: Project): Set<string> {
   const out = new Set<string>();
   const items = (list: readonly Item[]) => { for (const it of list) if (it.kind === 'fill') out.add(it.mask); };
-  for (const l of p.layers) {
+  const layer = (l: Project['layers'][number]): void => {
     if (l.kind === 'image') out.add(l.asset);
     else if (l.kind === 'video') { out.add(l.asset); for (const f of l.frames) out.add(f); }
+    else if (l.kind === 'sticker') l.layers.forEach(layer);
     else { items(l.items); for (const f of l.frames ?? []) items(f); }
-  }
+  };
+  p.layers.forEach(layer);
   return out;
 }
 

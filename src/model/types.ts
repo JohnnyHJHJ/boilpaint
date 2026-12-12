@@ -36,7 +36,14 @@ export interface ImageLayer { kind: 'image'; id: string; name: string; visible: 
 export interface VideoLayer { kind: 'video'; id: string; name: string; visible: boolean; opacity: number; asset: string; frames: string[]; w: number; h: number; transform: Mat2D; boil: BoilSetting; posterize: number }
 /** Layers that show a picture asset (images, and video in a frame view). */
 export type PictureLayer = ImageLayer | VideoLayer;
-export type Layer = DrawingLayer | ImageLayer | VideoLayer;
+/** What a sticker is made of: its source's visible drawing and picture layers (in order), frames kept. */
+export type StickerPart = DrawingLayer | ImageLayer;
+/**
+ * A placed sticker: a copy of a library sticker's layers, moved by `transform` (sticker px -> canvas px). It shows on
+ * every frame and loops its own `count` frames at its own `fps`. `rev` is the library version it was copied from.
+ */
+export interface StickerLayer { kind: 'sticker'; id: string; name: string; visible: boolean; opacity: number; stickerId: string; rev: number; w: number; h: number; fps: AnimFps; count: number; layers: StickerPart[]; transform: Mat2D }
+export type Layer = DrawingLayer | ImageLayer | VideoLayer | StickerLayer;
 /** Drawings per second; each divides 24 so every drawing holds a whole number of video frames. */
 export type AnimFps = 2 | 3 | 4 | 6 | 8 | 12 | 24;
 /** Frame-by-frame animation settings. Absent = a single still drawing. */
@@ -53,3 +60,5 @@ export interface Project { id: string; name: string; width: number; height: numb
 export const IDENTITY: Mat2D = [1, 0, 0, 1, 0, 0];
 export const VIDEO_FPS = 24;
 export const isPicture = (l: Layer): l is PictureLayer => l.kind === 'image' || l.kind === 'video';
+/** Layers moved as one whole (a box with w, h and a transform): pictures, videos and stickers. */
+export const isPlaced = (l: Layer): l is PictureLayer | StickerLayer => isPicture(l) || l.kind === 'sticker';

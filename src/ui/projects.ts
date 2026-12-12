@@ -1,3 +1,6 @@
+import { assetsToDecode } from '../model/assets';
+import { saveDrawingAsSticker, stickerSaveMessage } from './stickers';
+import { decodeBitmap } from '../render/assets';
 import { CANVAS_PRESETS, clampCanvasSize, closestPreset, matchCanvasSize } from '../model/presets';
 import { probeVideo } from '../media/video-decode';
 import { isVideoFile } from '../model/video-sampling';
@@ -162,6 +165,14 @@ async function duplicate(id: string): Promise<void> {
   await saveProject(copy);
 }
 
+/** Decodes the drawing's pictures (not video frames: stickers leave video out). */
+async function decodeBlobs(blobs: Map<string, Blob>, p: Project): Promise<{ bitmaps: Map<string, ImageBitmap> }> {
+  const bitmaps = new Map<string, ImageBitmap>();
+  const wanted = assetsToDecode(p, blobs.keys());
+  for (const [id, b] of blobs) { if (!wanted.has(id)) continue; try { bitmaps.set(id, await decodeBitmap(b)); } catch { /* left out of the thumbnail */ } }
+  return { bitmaps };
+}
+
 async function exportFile(id: string): Promise<void> {
   const [p, assets] = await Promise.all([loadProject(id), getAssets(id)]);
   if (!p) return;
@@ -282,6 +293,17 @@ export function openProjectsScreen(root: HTMLElement, deps: ProjectsDeps): { clo
     }, 'Could not rename')()));
     item('Duplicate', () => void guard(async () => { await duplicate(m.id); await refresh(); }, 'Could not duplicate')());
     item('Save as file', () => void guard(() => exportFile(m.id), 'Could not save the file')());
+    item('Save as sticker', () => void guard(async () => {
+      const [p, blobs] = await Promise.all([loadProject(m.id), getAssets(m.id)]);
+      if (!p) return;
+      const { bitmaps } = await decodeBlobs(blobs, p);
+      try {
+        const r = await saveDrawingAsSticker(p, (id) => blobs.get(id), { get: (id) => bitmaps.get(id) });
+        say(stickerSaveMessage(r));
+      } finally {
+        for (const b of bitmaps.values()) b.close();
+      }
+    }, 'Could not save the sticker')());
     item('Delete', () => confirmDelete(m.name, () => void guard(async () => { await deleteProject(m.id); await refresh(); }, 'Could not delete')()), 'danger');
     anchor.parentElement!.appendChild(menu);
     const off = (e: Event) => {
