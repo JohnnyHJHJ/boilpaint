@@ -10,7 +10,7 @@ import { lassoSelect, transformItems } from '../model/select';
 import { boilFrameAt } from '../model/timing';
 import {
   ANIM_FPS, MAX_ANIM_FRAMES, animFrameAt, animHold, animOf, atFrame, copyFrame, deleteFrame, frameCount, frameSig, frameTag, insertFrame, insertFrameAt,
-  isAnimated, moveFrame, pasteFrame, sameSig, setFrameTag, type FrameClip,
+  isAnimated, moveFrame, pasteFrame, setFrameTag, type FrameClip,
   isVideo, layerHasContent, setAnim, setAnimated, storeFrame, undoFps,
 } from '../model/anim';
 import { addVideoLayer, videoAssetsAt, videoImportFits } from '../model/video';
@@ -224,7 +224,13 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   // Animation view: a zoomable timeline with frame pictures docked along the bottom (replaces the small bar).
   const ANIMVIEW_KEY = 'boilpaint.animview.v1';
   let animView = safeStorage()?.getItem(ANIMVIEW_KEY) === '1';
-  const thumbs = new Map<number, { sig: unknown[]; canvas: OffscreenCanvas }>();
+  // Frame pictures are kept by what the frame shows (not by its number), so moving, adding or deleting frames reuses them.
+  const thumbPool = new Map<string, OffscreenCanvas>();
+  let frameKeys: string[] = []; // frame -> content key
+  let keyedFull: Project | null = null;
+  let loadingFootage = false;
+  const sigIds = new WeakMap<object, number>(); // (declared up here: refreshFrames runs during setup)
+  let sigNext = 0;
   let frameClip: FrameClip | null = null;
   let thumbTimer = 0;
   let lastStickerKey = ''; // frame pictures waiting to be drawn (declared up here: refreshFrames runs during setup)
@@ -235,7 +241,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     fps: () => animOf(full).fps,
     playing: () => playing,
     tag: (f) => frameTag(full, f),
-    thumb: (f) => thumbs.get(f)?.canvas ?? null,
+    thumb: (f) => thumbPool.get(frameKeys[f]) ?? null,
     aspect: () => full.width / full.height,
     go: (f) => goFrame(f),
     togglePlay: () => (playing ? stopPlay() : startPlay()),
@@ -456,10 +462,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     frameList.querySelectorAll<HTMLElement>('.bp-frame-n').forEach((b, i) => {
       b.classList.toggle('on', i === cur);
       const tag = frameTag(full, i);
-      b.style.color = tag ? TAG_COLORS[tag] : '';
       b.classList.toggle('tagged', !!tag);
     });
     timeline.refresh();
+    if (animView && !playing) remapThumbs();
     scheduleThumbs();
     (frameList.children[cur] as HTMLElement | undefined)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
@@ -487,24 +493,57 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (!animView || closed || thumbTimer) return;
     thumbTimer = window.setTimeout(pumpThumbs, delay);
   }
+  /** A frame's content as a string: objects (item lists, pictures) by identity, so equal frames share one picture. */
+  function sigKey(sig: unknown[]): string {
+    return sig.map((v) => {
+      if (v && typeof v === 'object') {
+        let id = sigIds.get(v);
+        if (id === undefined) { id = ++sigNext; sigIds.set(v, id); }
+        return `o${id}`;
+      }
+      return `${typeof v}:${String(v)}`;
+    }).join('|');
+  }
+  /** Points every frame at its picture right away (no drawing), and lets go of pictures no frame shows any more. */
+  function remapThumbs(): void {
+    if (keyedFull === full) return;
+    keyedFull = full;
+    const n = frameCount(full);
+    frameKeys = Array.from({ length: n }, (_, f) => sigKey(frameSig(full, f)));
+    const used = new Set(frameKeys);
+    for (const k of thumbPool.keys()) if (!used.has(k)) thumbPool.delete(k);
+    timeline.refreshThumbs();
+  }
   function pumpThumbs(): void {
     thumbTimer = 0;
     if (!animView || closed) return;
-    if (live || playing || performance.now() - lastInkAt < 600) { scheduleThumbs(400); return; }
+    if (document.hidden) { scheduleThumbs(1000); return; }
+    if (live || playing || performance.now() - lastInkAt < 800) { scheduleThumbs(400); return; }
+    remapThumbs();
     const n = frameCount(full);
-    for (const f of [...thumbs.keys()]) if (f >= n) thumbs.delete(f);
     const order = Array.from({ length: n }, (_, i) => (cur + i) % n); // the current frame first, then onwards
     const t0 = performance.now();
     let made = 0, left = false;
     for (const f of order) {
-      const sig = frameSig(full, f);
-      if (sameSig(thumbs.get(f)?.sig, sig)) continue;
-      if (performance.now() - t0 > 12) { left = true; break; } // keep each slice short
-      thumbs.set(f, { sig, canvas: frameThumb(full, f, deps.assets, 96) });
+      const key = frameKeys[f];
+      if (!key || thumbPool.has(key)) continue;
+      // Footage decodes on demand: fetch it first (one frame at a time), the picture follows.
+      const missing = videoAssetsAt(full, f).filter((id) => !deps.assets.get(id));
+      if (missing.length) {
+        if (!loadingFootage && deps.assets.ensure) {
+          loadingFootage = true;
+          void deps.assets.ensure(missing).catch(() => {}).finally(() => { loadingFootage = false; scheduleThumbs(30); });
+        }
+        left = true;
+        continue;
+      }
+      if (made && performance.now() - t0 > 8) { left = true; break; } // keep each slice short
+      thumbPool.set(key, frameThumb(full, f, deps.assets, 96));
       made++;
+      if (performance.now() - t0 > 8) { left = true; break; } // one slow picture is the whole slice
     }
     if (made) timeline.refreshThumbs();
-    if (left) scheduleThumbs(30);
+    if (left && !loadingFootage) scheduleThumbs(made ? 30 : 400);
   }
 
   /** The menu of the frame you are on: tapped again in the bar or the timeline. */
@@ -528,7 +567,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       if (active?.kind !== 'drawing' && !full.layers.some(isAnimated)) { say('Pick a drawing layer to animate'); return false; }
       return true;
     };
-    act('Duplicate', () => addFrame(true), full_);
+    act('Duplicate', () => { if (cur !== f) goFrame(f); addFrame(true); }, full_);
     act('Delete', () => commitFull(deleteFrame(full, f)), n <= 1);
     act('◀ Move', () => { commitFull(moveFrame(full, f, f - 1)); goFrame(f - 1); }, f === 0);
     act('Move ▶', () => { commitFull(moveFrame(full, f, f + 1)); goFrame(f + 1); }, f >= n - 1);
@@ -546,10 +585,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       b.setAttribute('aria-label', t ? `Tag ${t}` : 'No tag');
       if (t) b.style.background = TAG_COLORS[t];
       b.addEventListener('click', () => {
-        full = setFrameTag(full, f, t);
-        p = atFrame(full, cur);
-        deps.onChange(full);
-        refreshFrames();
+        commitFull(setFrameTag(full, f, t)); // an undo step, so undoing something else keeps it
+        tags.querySelectorAll('.bp-tagdot').forEach((x) => x.classList.toggle('on', x === b));
         tags.querySelectorAll('.bp-tagdot').forEach((x) => x.classList.toggle('on', x === b));
       });
       tags.appendChild(b);
@@ -1327,6 +1364,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
 
   function onStrokeStart({ x, y, route, pressure }: { x: number; y: number; route: 'draw' | 'erase'; pressure: number }): void {
     live = null;
+    lastInkAt = performance.now(); // pen, finger or mouse: frame pictures wait until drawing pauses
     stopPlay(); // touching the canvas with the pen stops playback on the frame shown
     if (exporting) return; // no live stroke: move/end are no-ops
     // A press that dismissed a popover: a tap only dismisses, a real drag still draws (see onStrokeEnd).
@@ -1449,6 +1487,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
 
   /** Lift and system cancel both commit what was drawn (a cancelled stroke still keeps its ink). */
   function onStrokeEnd(): void {
+    lastInkAt = performance.now();
     const l = live;
     live = null;
     overlayDirty = true;
@@ -1925,6 +1964,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       clearTimeout(toastTimer);
       cancelHold();
       clearTimeout(thumbTimer);
+      timeline.dispose();
       clearTimeout(fingerTimer);
       for (const u of unguard) u();
       tracker.dispose();

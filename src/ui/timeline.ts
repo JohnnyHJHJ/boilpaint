@@ -50,6 +50,8 @@ export interface Timeline {
   refresh(): void;
   /** New frame pictures are ready. */
   refreshThumbs(): void;
+  /** The editor closed. */
+  dispose(): void;
 }
 
 /**
@@ -90,12 +92,14 @@ export function buildTimeline(host: TimelineHost): Timeline {
   zoomIn.value = String(zoom);
   let cell = 40;
   let builtKey = '';
+  let saveTimer = 0;
   const cells: HTMLButtonElement[] = [];
 
   const setZoom = (z: number, keepFrame = host.current()) => {
     zoom = Math.max(0, Math.min(1, z));
     zoomIn.value = String(zoom);
-    try { safeStorage()?.setItem(ZOOM_KEY, String(zoom)); } catch { /* not remembered */ }
+    window.clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(() => { try { safeStorage()?.setItem(ZOOM_KEY, String(zoom)); } catch { /* not remembered */ } }, 400);
     layout();
     scrollTo(keepFrame);
   };
@@ -134,6 +138,7 @@ export function buildTimeline(host: TimelineHost): Timeline {
     const n = host.count();
     row.replaceChildren();
     cells.length = 0;
+    shown.length = 0;
     for (let i = 0; i < n; i++) {
       const c = el('button', 'bp-tl-cell');
       c.type = 'button';
@@ -145,10 +150,13 @@ export function buildTimeline(host: TimelineHost): Timeline {
     }
   }
 
+  const shown: (OffscreenCanvas | null)[] = []; // the picture each cell shows now: unchanged ones aren't redrawn
   function drawThumbs(): void {
     if (cell < PICTURE_MIN_CELL) return;
     cells.forEach((c, i) => {
       const t = host.thumb(i);
+      if (shown[i] === t) return;
+      shown[i] = t;
       const cv = c.firstChild as HTMLCanvasElement;
       if (!t) { cv.hidden = true; return; }
       if (cv.width !== t.width || cv.height !== t.height) { cv.width = t.width; cv.height = t.height; }
@@ -171,14 +179,21 @@ export function buildTimeline(host: TimelineHost): Timeline {
       (c.children[1] as HTMLElement).style.background = tag ? TAG_COLORS[tag] : '';
       c.classList.toggle('tagged', !!tag);
     });
-    scrollTo(cur);
+    if (scrub === null) scrollTo(cur); // while scrubbing the row stays put, or the frame under the finger would run off
   }
+
+  /** Screen px -> CSS px of the row (the timeline is scaled by Button size). */
+  const unzoom = () => {
+    const r = scroller.getBoundingClientRect();
+    return { r, k: r.width > 0 ? scroller.offsetWidth / r.width : 1 };
+  };
 
   // Scrub: drag along the ruler.
   let scrub: number | null = null;
   const scrubAt = (clientX: number) => {
-    const r = scroller.getBoundingClientRect();
-    const f = frameAtX(clientX - r.left + scroller.scrollLeft, cell, host.count());
+    const { r, k } = unzoom();
+    const x = Math.max(r.left, Math.min(r.right - 1, clientX)); // past either end: the frame at that end of the view
+    const f = frameAtX((x - r.left) * k + scroller.scrollLeft, cell, host.count());
     if (f !== host.current()) host.go(f);
   };
   ruler.addEventListener('pointerdown', (e) => {
@@ -192,32 +207,61 @@ export function buildTimeline(host: TimelineHost): Timeline {
   ruler.addEventListener('pointerup', endScrub);
   ruler.addEventListener('pointercancel', endScrub);
 
-  // Pinch the row to zoom (two fingers); one finger scrolls it as usual.
+  // The row scrolls and zooms by hand (touch-action: none), so the browser's own pan can't cancel a pinch halfway:
+  // one finger or the pen drags it along, two fingers pinch to zoom around the frame between them.
   const touches = new Map<number, number>();
-  let pinch: { d: number; zoom: number } | null = null;
+  let pinch: { d: number; zoom: number; frame: number; mid: number } | null = null;
+  let drag: { x: number; left: number; moved: boolean } | null = null;
+  let swallowClick = false;
   scroller.addEventListener('pointerdown', (e) => {
-    if (e.pointerType !== 'touch') return;
+    if (e.pointerType === 'mouse' || e.target === ruler || ruler.contains(e.target as Node)) return;
     touches.set(e.pointerId, e.clientX);
-    if (touches.size === 2) { const [a, b] = [...touches.values()]; pinch = { d: Math.max(20, Math.abs(a - b)), zoom }; }
+    swallowClick = false;
+    if (touches.size === 1) drag = { x: e.clientX, left: scroller.scrollLeft, moved: false };
+    if (touches.size === 2 && e.pointerType === 'touch') {
+      const [a, b] = [...touches.values()];
+      const { r, k } = unzoom();
+      const mid = (a + b) / 2;
+      pinch = { d: Math.max(20, Math.abs(a - b)), zoom, frame: ((mid - r.left) * k + scroller.scrollLeft) / cell, mid };
+      drag = null;
+      swallowClick = true;
+    }
   });
   scroller.addEventListener('pointermove', (e) => {
     if (!touches.has(e.pointerId)) return;
     touches.set(e.pointerId, e.clientX);
-    if (!pinch || touches.size !== 2) return;
-    const [a, b] = [...touches.values()];
-    const ratio = Math.max(20, Math.abs(a - b)) / pinch.d;
-    setZoom(pinch.zoom + Math.log(ratio) / Math.log(4)); // 4x spread = one full step of the slider
+    const { r, k } = unzoom();
+    if (pinch && touches.size === 2) {
+      const [a, b] = [...touches.values()];
+      const ratio = Math.max(20, Math.abs(a - b)) / pinch.d;
+      zoom = Math.max(0, Math.min(1, pinch.zoom + Math.log(ratio) / Math.log(4))); // 4x spread = the whole slider
+      setZoom(zoom, host.current());
+      scroller.scrollLeft = pinch.frame * cell - (pinch.mid - r.left) * k; // the frame between the fingers stays there
+      return;
+    }
+    if (drag) {
+      const dx = (e.clientX - drag.x) * k;
+      if (Math.abs(dx) > 8) { drag.moved = true; swallowClick = true; }
+      if (drag.moved) scroller.scrollLeft = drag.left - dx;
+    }
   });
-  const lift = (e: PointerEvent) => { touches.delete(e.pointerId); if (touches.size < 2) pinch = null; };
+  const lift = (e: PointerEvent) => {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) pinch = null;
+    if (touches.size === 0) drag = null;
+  };
   scroller.addEventListener('pointerup', lift);
   scroller.addEventListener('pointercancel', lift);
-  scroller.style.touchAction = 'pan-x';
+  // A drag or pinch that ends over a frame is not a tap on it.
+  row.addEventListener('click', (e) => { if (swallowClick) { e.stopPropagation(); e.preventDefault(); swallowClick = false; } }, true);
+  scroller.style.touchAction = 'none';
 
   play.addEventListener('click', () => host.togglePlay());
   add.addEventListener('click', () => host.add());
   more.addEventListener('click', () => host.more(more));
   leave.addEventListener('click', () => host.leave());
-  new ResizeObserver(() => { if (root.isConnected) { layout(); scrollTo(host.current()); } }).observe(scroller);
+  const ro = new ResizeObserver(() => { if (root.isConnected) { layout(); scrollTo(host.current()); } });
+  ro.observe(scroller);
 
-  return { root, refresh, refreshThumbs: drawThumbs };
+  return { root, refresh, refreshThumbs: drawThumbs, dispose: () => { ro.disconnect(); window.clearTimeout(saveTimer); } };
 }
