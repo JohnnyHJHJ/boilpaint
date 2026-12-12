@@ -119,18 +119,22 @@ export function loadSettings(storage: Pick<Storage, 'getItem'> | null = safeStor
   let saved: Record<string, Partial<BrushSettings>> = {};
   try { saved = JSON.parse(storage?.getItem(SETTINGS_KEY) ?? '{}') ?? {}; } catch { saved = {}; }
   const out = {} as AllSettings;
-  for (const key of Object.keys(DEFAULT_SETTINGS) as SettingsKey[]) {
-    const d = DEFAULT_SETTINGS[key], s = saved[key] ?? {};
-    out[key] = {
-      size: typeof s.size === 'number' ? clampSize(s.size) : d.size,
-      opacity: typeof s.opacity === 'number' ? clamp(s.opacity, 0.01, 1) : d.opacity,
-      boil: validBoil(s.boil, d.boil),
-      pSize: typeof s.pSize === 'number' ? clamp(Math.round(s.pSize), 0, 100) : d.pSize,
-      pOpacity: typeof s.pOpacity === 'number' ? clamp(Math.round(s.pOpacity), 0, 100) : d.pOpacity,
-      merge: s.merge === true,
-    };
-    if (d.inside) out[key].inside = s.inside ? validInside(s.inside) : { ...d.inside };
-  }
+  for (const key of Object.keys(DEFAULT_SETTINGS) as SettingsKey[]) out[key] = validSettings(saved[key], DEFAULT_SETTINGS[key]);
+  return out;
+}
+
+/** One brush's settings, each value checked, falling back to `d` (that brush's defaults). Pure. */
+export function validSettings(raw: unknown, d: BrushSettings): BrushSettings {
+  const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<BrushSettings>;
+  const out: BrushSettings = {
+    size: typeof s.size === 'number' ? clampSize(s.size) : d.size,
+    opacity: typeof s.opacity === 'number' ? clamp(s.opacity, 0.01, 1) : d.opacity,
+    boil: validBoil(s.boil, d.boil),
+    pSize: typeof s.pSize === 'number' ? clamp(Math.round(s.pSize), 0, 100) : d.pSize,
+    pOpacity: typeof s.pOpacity === 'number' ? clamp(Math.round(s.pOpacity), 0, 100) : d.pOpacity,
+    merge: s.merge === true,
+  };
+  if (d.inside) out.inside = s.inside ? validInside(s.inside) : { ...d.inside };
   return out;
 }
 

@@ -493,6 +493,20 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 .bp-stool:hover { background: var(--bp-field); }
 .bp-stool.active { background: var(--bp-accent-soft); box-shadow: inset 0 0 0 2px var(--bp-accent); }
 .bp-side-panels { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+/* saved brushes: under the tools, each with a small tag */
+.bp-saved-col { display: flex; flex-direction: column; gap: inherit; }
+.bp-saved-gap { height: 2px; margin: 4px 6px; border-radius: 2px; background: var(--bp-line); }
+.bp-stool.bp-saved { position: relative; }
+.bp-saved-tag {
+  position: absolute; right: 1px; bottom: 1px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; box-sizing: border-box;
+  background: var(--bp-accent); color: var(--bp-panel); font-size: 10px; font-weight: 700; line-height: 15px; text-align: center;
+}
+.bp-saved-row { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+.bp-saved-name {
+  flex: 1; min-width: 0; font: inherit; font-weight: 600; color: var(--bp-ink); background: var(--bp-panel); border: 0;
+  box-shadow: inset 0 0 0 1.5px var(--bp-line); border-radius: 9px; padding: 6px 8px;
+}
+.bp-save-brush { margin-top: 10px; width: 100%; }
 
 .bp-sec { background: var(--bp-field); border-radius: 14px; padding: 4px 10px 10px; }
 .bp-side-right .bp-sec + .bp-sec { margin-top: 8px; }

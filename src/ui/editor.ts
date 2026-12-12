@@ -32,6 +32,7 @@ import { Compositor } from '../render/compositor';
 import { canvasToScreen, fitView, zoomAround, type View } from '../render/view';
 import { openImageImport } from './import-image';
 import { MAX_LAYERS, openLayersPanel, type LayersCtx } from './layers-panel';
+import { loadSavedBrushes, nextBrushName, saveSavedBrushes, type SavedBrush } from './saved-brushes';
 import { buildStudio, type Studio } from './studio';
 import { buildCompact, type Compact } from './compact';
 import { colorWheel } from './color-wheel';
@@ -125,6 +126,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let lastBrush: BrushId = savedTool.lastBrush;
   let shapeKind: ShapeKind = savedTool.shape;
   let lassoLook: LassoLook = savedTool.lasso;
+  const savedBrushes: SavedBrush[] = loadSavedBrushes();
+  let activeSaved: SavedBrush | null = null;
+  let stashed: BrushSettings | null = null; // the brush's own settings while a saved brush borrows its slot
   let toolBeforePick: ToolId | null = null;
   let hiddenIds: string[] | null = null; // items drawn by the selection overlay instead of GL
   let imagePreview: { layerId: string; m: Mat2D } | null = null;
@@ -192,7 +196,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     panelsColor();
     if (live?.kind === 'pick') return;
     if (tool === 'select' && sel.active) return; // keep the selection so Recolor can use the new color
-    if (tool === 'eraser' || tool === 'select' || tool === 'eyedropper') setTool(lastBrush);
+    if (tool === 'eraser' || tool === 'select' || tool === 'eyedropper') setTool(lastBrush, true);
   }, () => (leftHanded ? 'right' : 'left'));
   const toast = el('div', 'bp-toast');
   const bar = el('div', 'bp-selbar');
@@ -860,9 +864,11 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   }
 
   // ---------- tools ----------
-  function setTool(t: ToolId): void {
+  /** `keepSaved`: a return to the brush in use (after the eraser, say) keeps a saved brush on. */
+  function setTool(t: ToolId, keepSaved = false): void {
     if (tool === 'select' && t !== 'select') endSelection(true);
     if (isBrush(t)) lastBrush = t;
+    if (activeSaved && (lastBrush !== activeSaved.brush || (isBrush(t) && !keepSaved))) leaveSaved();
     // The eyedropper hands back to the tool you came from after one pick.
     toolBeforePick = t === 'eyedropper' ? (tool === 'eyedropper' ? toolBeforePick : tool) : null;
     tool = t;
@@ -882,7 +888,52 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (panel) popover.open(btn, panel, railSide());
   }
 
-  const persistSettings = () => { saveSettings(settings); refreshSize(); };
+  const persistSettings = () => {
+    saveSettings(activeSaved && stashed ? { ...settings, [activeSaved.brush]: stashed } : settings);
+    saveSavedBrushes(savedBrushes);
+    refreshSize();
+  };
+
+  // ---------- saved brushes: a brush's settings under a name, with their own button ----------
+  function leaveSaved(): void {
+    if (!activeSaved) return;
+    if (stashed) settings[activeSaved.brush] = stashed;
+    activeSaved = null; stashed = null;
+  }
+  function useSaved(id: string): void {
+    const sb = savedBrushes.find((b) => b.id === id);
+    if (!sb) return;
+    popover.close();
+    setTool(sb.brush);
+    stashed = settings[sb.brush];
+    settings[sb.brush] = sb.settings; // edits now change the saved brush
+    activeSaved = sb;
+    refreshSize();
+  }
+  function saveBrush(): void {
+    const key = settingsKeyFor(tool, lastBrush, lassoLook);
+    if (!key || key === 'eraser' || key === 'fill') return;
+    const sb: SavedBrush = { id: newId(), name: nextBrushName(savedBrushes, key), brush: key, settings: structuredClone(settings[key]) };
+    savedBrushes.push(sb);
+    saveSavedBrushes(savedBrushes);
+    say(`Saved as ${sb.name}`);
+    if (isBrush(tool)) useSaved(sb.id); else refreshSize();
+  }
+  function removeSaved(id: string): void {
+    const i = savedBrushes.findIndex((b) => b.id === id);
+    if (i < 0) return;
+    if (activeSaved?.id === id) leaveSaved();
+    savedBrushes.splice(i, 1);
+    saveSavedBrushes(savedBrushes);
+    refreshSize();
+  }
+  function renameSaved(id: string, name: string): void {
+    const sb = savedBrushes.find((b) => b.id === id);
+    if (!sb || !name.trim()) return;
+    sb.name = name.trim().slice(0, 40);
+    saveSavedBrushes(savedBrushes);
+    refreshSize();
+  }
   /** The pressure curve, shared by every brush panel (and the studio sidebar). */
   const curveHost = {
     curve: () => curve,
@@ -1110,6 +1161,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     editColor: () => palette.editColor(), color2: () => palette.color2(), editing: () => palette.editing(),
     setEditing: (e: 'main' | 'second') => palette.setEditing(e), swapColors: () => palette.swap(),
     curve: curveHost, layers: layersCtx,
+    savedBrushes: () => savedBrushes, activeSaved: () => activeSaved?.id ?? null,
+    useSaved, saveBrush, removeSaved, renameSaved,
     layoutChanged: () => { if (fitted) setView(fit()); },
   });
   const guardPanel = (e: HTMLElement) => unguard.push(guardTouches(e, () => performance.now() < tracker.penActiveUntil()));

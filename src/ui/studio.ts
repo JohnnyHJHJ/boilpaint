@@ -2,6 +2,7 @@ import { LASSO_LOOKS, LASSO_NOTES, type LassoLook } from '../model/mixed-media';
 import type { BrushId } from '../model/types';
 import { colorWheel } from './color-wheel';
 import { ICONS } from './icons';
+import type { SavedBrush } from './saved-brushes';
 import { buildLayersPanel, type LayersCtx } from './layers-panel';
 import { colorPair, colorSetView } from './palette-panel';
 import type { CurveHost } from './pressure-ui';
@@ -43,6 +44,14 @@ export interface StudioHost {
   layers: LayersCtx;
   /** The sidebars changed size or folded: the canvas may refit. */
   layoutChanged(): void;
+  savedBrushes(): readonly SavedBrush[];
+  /** The saved brush in use, if any. */
+  activeSaved(): string | null;
+  useSaved(id: string): void;
+  /** Saves the settings in use as a new brush with its own button. */
+  saveBrush(): void;
+  removeSaved(id: string): void;
+  renameSaved(id: string, name: string): void;
 }
 
 export interface Studio {
@@ -180,6 +189,25 @@ export function buildStudio(host: StudioHost): Studio {
     toolBtns.set(t.id, b);
     toolCol.appendChild(b);
   }
+  // saved brushes: one button each, under the tools
+  const savedCol = el('div', 'bp-saved-col');
+  toolCol.appendChild(savedCol);
+  let savedKey = '';
+  function renderSaved(): void {
+    const list = host.savedBrushes(), on = host.activeSaved();
+    const key = list.map((b) => `${b.id}:${b.brush}:${b.name}`).join('|') + '#' + on;
+    if (key === savedKey) return;
+    savedKey = key;
+    savedCol.replaceChildren();
+    if (list.length) savedCol.appendChild(el('div', 'bp-saved-gap'));
+    for (const sb of list) {
+      const b = iconButton(sb.brush, sb.name, 'bp-stool bp-saved');
+      b.appendChild(el('span', 'bp-saved-tag', sb.name.replace(/^.*?(\d+)$/, '$1').slice(0, 3) || sb.name.slice(0, 2)));
+      b.classList.toggle('active', sb.id === on);
+      b.addEventListener('click', () => host.useSaved(sb.id));
+      savedCol.appendChild(b);
+    }
+  }
   const panels = el('div', 'bp-side-panels');
   const listBox = el('div', 'bp-sub-list');
   const listTitle = el('span');
@@ -283,7 +311,7 @@ export function buildStudio(host: StudioHost): Studio {
     const key = settingsKey();
     if (interacting) { pendingProp = true; return; }
     pendingProp = false;
-    const k = `${key}|${host.color()}|${host.color2()}`;
+    const k = `${key}|${host.color()}|${host.color2()}|${host.activeSaved()}|${host.savedBrushes().length}`;
     const size = key ? host.settings[key].size : -1;
     if (k === propKey && size === propSize) return;
     const keepOpen = !!propBox.querySelector('details.bp-press[open]') || !propBox.querySelector('details.bp-press');
@@ -293,7 +321,8 @@ export function buildStudio(host: StudioHost): Studio {
       propBox.replaceChildren(el('p', 'bp-note', 'This tool has no settings.'));
       return;
     }
-    propTitle.textContent = key === 'eraser' ? 'Eraser settings' : key === 'fill' ? 'Fill & lasso settings' : `${BRUSH_LABELS[key]} settings`;
+    const sb = host.savedBrushes().find((b) => b.id === host.activeSaved());
+    propTitle.textContent = sb ? `${sb.name} settings` : key === 'eraser' ? 'Eraser settings' : key === 'fill' ? 'Fill & lasso settings' : `${BRUSH_LABELS[key]} settings`;
     const panel = brushPanel(key, host.settings[key], host.color(), () => {
       propSize = host.settings[key].size;
       host.settingsChanged();
@@ -303,6 +332,25 @@ export function buildStudio(host: StudioHost): Studio {
     panel.querySelector('.bp-panel-title')?.remove();
     const press = panel.querySelector('details.bp-press') as HTMLDetailsElement | null;
     if (press && keepOpen) press.open = true; // in the sidebar there is room: pressure starts open
+    if (sb) {
+      // a saved brush: its name, and a way to take it off the sidebar
+      const row = el('div', 'bp-saved-row');
+      const name = el('input', 'bp-saved-name');
+      name.value = sb.name; name.maxLength = 40; name.setAttribute('aria-label', 'Brush name');
+      name.addEventListener('change', () => host.renameSaved(sb.id, name.value));
+      const del = el('button', 'bp-chip bp-saved-del', 'Remove');
+      del.type = 'button';
+      del.title = `Take ${sb.name} off the sidebar`;
+      del.addEventListener('click', () => host.removeSaved(sb.id));
+      row.append(name, del);
+      panel.prepend(row);
+    } else if (key !== 'eraser' && key !== 'fill') {
+      const save = el('button', 'bp-chip bp-save-brush', '+ Save as new brush');
+      save.type = 'button';
+      save.title = 'Keep these settings as a brush of its own in the tool column';
+      save.addEventListener('click', () => host.saveBrush());
+      panel.appendChild(save);
+    }
     propBox.replaceChildren(panel);
   }
 
@@ -314,7 +362,9 @@ export function buildStudio(host: StudioHost): Studio {
       const btn = toolBtns.get(grp)!;
       if (btn.dataset.icon !== saved[grp]) { btn.innerHTML = ICONS[saved[grp]]; btn.dataset.icon = saved[grp]; }
     }
-    for (const [id, b] of toolBtns) b.classList.toggle('active', isGroup(id as Slot) ? isBrush(t) && groupOf(t) === id : id === t);
+    const savedOn = host.activeSaved() !== null && isBrush(t);
+    for (const [id, b] of toolBtns) b.classList.toggle('active', isGroup(id as Slot) ? isBrush(t) && groupOf(t) === id && !savedOn : id === t);
+    renderSaved();
     renderList();
     renderProp();
   }
