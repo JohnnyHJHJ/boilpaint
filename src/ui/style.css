@@ -810,3 +810,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bp-bg)
 .bp-st-more { position: absolute; right: 0; bottom: -4px; width: 28px; height: 28px; border: 0; background: none; border-radius: 8px; font-weight: 700; cursor: pointer; color: var(--bp-soft); }
 .bp-st-more:hover { background: var(--bp-accent-soft); }
 .bp-st-menu { position: absolute; right: 0; top: 100%; z-index: 5; }
+/* Color tags in the timeline: the whole cell is tinted and ringed in the tag's color, with a bar along the bottom. */
+.bp-tl-cell.tagged { background: color-mix(in srgb, var(--bp-tag) 28%, transparent); box-shadow: inset 0 0 0 2px var(--bp-tag); border-radius: 6px; }
+.bp-tl-cell.tagged .bp-tl-tag { background: var(--bp-tag); height: 6px; border-radius: 0 0 6px 6px; }
+.bp-tl-cell.tagged .bp-tl-num { background: color-mix(in srgb, var(--bp-tag) 45%, var(--bp-panel)); }
+.bp-tl-cell.tagged.on { background: color-mix(in srgb, var(--bp-tag) 28%, var(--bp-accent-soft)); box-shadow: inset 0 0 0 2.5px var(--bp-accent), inset 0 0 0 5px var(--bp-tag); }
+.bp-tl-plain .bp-tl-cell.tagged .bp-tl-tag { height: 100%; opacity: 0.6; border-radius: 6px; }
