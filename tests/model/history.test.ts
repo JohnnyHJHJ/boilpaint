@@ -44,3 +44,20 @@ describe('History', () => {
     expect(h.canUndo).toBe(false);
   });
 });
+
+import { assetsInUse } from '../../src/model/history';
+
+describe('History.all and assetsInUse', () => {
+  test('all lists past, current and future', () => {
+    const a = { id: 'a' } as never, b = { id: 'b' } as never, c = { id: 'c' } as never;
+    const h = new History(a);
+    h.push(b); h.push(c); h.undo();
+    expect(h.all()).toEqual([a, b, c]);
+  });
+  test('assetsInUse collects picture assets of every project', () => {
+    const pic = (asset: string) => ({ kind: 'image', asset });
+    const vid = { kind: 'video', asset: 'v0', frames: ['v0', 'v1'] };
+    const ps = [{ layers: [pic('x'), { kind: 'drawing', items: [] }] }, { layers: [pic('y'), vid] }] as never[];
+    expect([...assetsInUse(ps)].sort()).toEqual(['v0', 'v1', 'x', 'y']);
+  });
+});

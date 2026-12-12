@@ -1,11 +1,11 @@
 import { animOf, atFrame, fitVideoFrames, frameCount, isAnimated, isVideo } from './anim';
-import { fitImageSize } from './presets';
+import { fitImageSize, placeSize, type PlaceMode } from './presets';
 import { newId } from './project';
 import type { AnimFps, DrawingLayer, Project, VideoLayer } from './types';
 
 /** A new video layer for a clip of iw x ih whose frames are already stored as assets, fitted and centered. */
-export function videoLayerFor(p: Project, iw: number, ih: number, frames: string[]): Omit<VideoLayer, 'id' | 'kind'> {
-  const [w, h] = fitImageSize(iw, ih, p.width, p.height);
+export function videoLayerFor(p: Project, iw: number, ih: number, frames: string[], mode: PlaceMode = 'original'): Omit<VideoLayer, 'id' | 'kind'> {
+  const [w, h] = mode === 'original' ? fitImageSize(iw, ih, p.width, p.height) : (({ w, h }) => [w, h])(placeSize(iw, ih, p.width, p.height, mode));
   return {
     name: 'Video', visible: true, opacity: 1, asset: frames[0], frames, w, h,
     transform: [1, 0, 0, 1, (p.width - w) / 2, (p.height - h) / 2], boil: { type: 'none', strength: 0 }, posterize: 0,

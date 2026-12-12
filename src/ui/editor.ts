@@ -2,9 +2,9 @@ import { GestureTracker } from '../input/gestures';
 import { PenTracker, guardTouches } from '../input/pointer';
 import { FingerHold, FINGER_HOLD_MS, FINGER_HOLD_SLOP_PX } from '../input/finger-hold';
 import { floodFill, growFill } from '../model/flood';
-import { History } from '../model/history';
+import { History, assetsInUse } from '../model/history';
 import { mul, pointsBox } from '../model/geometry';
-import { addImageLayer, appendItem, getLayer, newId, removeItems, updateLayer } from '../model/project';
+import { addImageLayer, appendItem, getLayer, moveLayer, newId, removeItems, updateLayer } from '../model/project';
 import { lassoSelect, transformItems } from '../model/select';
 import { boilFrameAt } from '../model/timing';
 import {
@@ -17,13 +17,13 @@ import { openVideoImport } from './import-video';
 import { isVideoFile } from '../model/video-sampling';
 import { setScan } from '../model/scan';
 import {
-  IDENTITY, isPicture, type BrushId, type PaperType, type DrawingLayer, type DrawItem, type EraseItem, type FillEffect, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
+  IDENTITY, isPicture, type BrushId, type PaperType, type DrawingLayer, type DrawItem, type EraseItem, type FillEffect, type ImageLayer, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
 } from '../model/types';
 import { decodeBitmap } from '../render/assets';
 import { drawItem, type AssetCache } from '../render/brushes';
 import { Compositor } from '../render/compositor';
 import { canvasToScreen, fitView, zoomAround, type View } from '../render/view';
-import { importImage } from './import-image';
+import { openImageImport } from './import-image';
 import { MAX_LAYERS, openLayersPanel, type LayersCtx } from './layers-panel';
 import { buildStudio, type Studio } from './studio';
 import { buildCompact, type Compact } from './compact';
@@ -34,6 +34,7 @@ import { LiveStroke } from './live-stroke';
 import { openExportDialog } from './export-dialog';
 import { Popover } from './popover';
 import { SelectionOverlay } from './selection';
+import { imageEraseMatrix } from '../model/image-erase';
 import { SCHEMES, SCHEME_IDS, SCHEME_LABELS, applyScheme, loadScheme, saveScheme, type SchemeId } from './theme';
 import { alphaFactor, loadCurve, saveCurve, sizeFactor, type PressureCurve } from '../model/pressure';
 import { PAPER_LABELS, PAPER_TYPES, paperTile } from '../render/paper';
@@ -48,16 +49,18 @@ export interface EditorAssets extends AssetCache {
   put(id: string, bmp: ImageBitmap): void;
   /** Optional: keep the encoded mask PNG so it can be persisted (Task 11). */
   putBlob?(id: string, blob: Blob): void;
+  /** Optional: let go of an asset nothing shows any more (not even an undo step). */
+  release?(id: string): void;
 }
 
 export interface EditorDeps {
   assets: EditorAssets;
   onChange(p: Project): void;
   onBack(): void;
-  /** A clip to import as soon as the editor opens (a new drawing made from a video). */
-  startVideo?: Blob;
+  /** A video or photo to import as soon as the editor opens (a new drawing made for it). */
+  startFile?: Blob;
   /** The start clip's import was cancelled and the new drawing is still empty: it can be removed. */
-  onStartVideoDropped?(): void;
+  onStartFileDropped?(): void;
 }
 
 const TOOL_KEY = 'boilpaint.tool.v1';
@@ -1041,8 +1044,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   async function importFile(f: Blob): Promise<void> {
     if (isVideoFile(f as File)) { await importVideo(f); return; }
     try {
-      const layer = await importImage(f, p, deps.assets);
-      if (closed) return;
+      if (p.layers.length >= MAX_LAYERS) { say('Layer limit reached'); return; }
+      const layer = await openImageImport(f, p, deps.assets);
+      if (!layer || closed) return;
       if (p.layers.length >= MAX_LAYERS) { say('Layer limit reached'); return; }
       commitProject(addImageLayer(p, layer));
     } catch (err) {
@@ -1061,10 +1065,21 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     commitFull(addVideoLayer(full, res.layer, res.fps));
     return true;
   }
-  if (deps.startVideo) {
-    const v = deps.startVideo;
-    // A new drawing made for this clip goes away again if the import is cancelled and nothing was drawn.
-    queueMicrotask(() => void importVideo(v).then((ok) => { if (!ok && !closed && !full.layers.some(layerHasContent)) deps.onStartVideoDropped?.(); }));
+  /** A new drawing made for a photo: the picture goes under the drawing layer, which stays the one you draw on. */
+  async function importStartPicture(f: Blob): Promise<boolean> {
+    let layer;
+    try { layer = await openImageImport(f, p, deps.assets); } catch (err) { console.error('import failed', err); say('That picture did not open'); return false; }
+    if (!layer || closed) return false;
+    const drawId = p.activeLayerId;
+    const added = addImageLayer(p, layer);
+    commitProject({ ...moveLayer(added, added.activeLayerId, 0), activeLayerId: drawId });
+    return true;
+  }
+  if (deps.startFile) {
+    const v = deps.startFile;
+    // A new drawing made for this file goes away again if the import is cancelled and nothing was drawn.
+    const start = isVideoFile(v as File) ? importVideo : importStartPicture;
+    queueMicrotask(() => void start(v).then((ok) => { if (!ok && !closed && !full.layers.some(layerHasContent)) deps.onStartFileDropped?.(); }));
   }
   if (import.meta.env.DEV) (window as unknown as { __bpImport?: (f: Blob) => Promise<void> }).__bpImport = importFile; // browser tests
   imageBtn.addEventListener('click', () => {
@@ -1105,6 +1120,72 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   window.addEventListener('keydown', onKey);
 
   // ---------- drawing ----------
+  /** The active layer when it is a picture (not a video): the eraser works on it too. */
+  function activeImageLayer(): ImageLayer | null {
+    const l = getLayer(p, p.activeLayerId);
+    return l && l.kind === 'image' ? l : null;
+  }
+
+  // Picture erases are cut one batch at a time (a PNG encode each), so quick dabs queue up instead of racing; their
+  // background-colored previews stay on the overlay until the cut lands.
+  const eraseQueue: { layerId: string; item: EraseItem; look: StrokeItem }[] = [];
+  let erasing = false;
+  /** Assets that picture erases made or replaced: let go once no undo step shows them. */
+  const eraseAssets = new Set<string>();
+  function queueImageErase(layerId: string, item: EraseItem, look: StrokeItem): void {
+    eraseQueue.push({ layerId, item, look: { ...look, points: item.points.slice() } });
+    overlayDirty = true;
+    if (!erasing) void runErases();
+  }
+  async function runErases(): Promise<void> {
+    erasing = true;
+    try {
+      while (eraseQueue.length && !closed) {
+        const id = eraseQueue[0].layerId;
+        const batch = eraseQueue.filter((e) => e.layerId === id);
+        await eraseImage(id, batch.map((e) => e.item));
+        for (const e of batch) eraseQueue.splice(eraseQueue.indexOf(e), 1);
+        overlayDirty = true;
+      }
+    } finally {
+      erasing = false;
+    }
+    releaseErased();
+  }
+  function releaseErased(): void {
+    if (!deps.assets.release) return;
+    const used = assetsInUse(history.all());
+    for (const id of eraseAssets) if (!used.has(id)) { deps.assets.release(id); eraseAssets.delete(id); }
+  }
+
+  /** Cuts eraser strokes out of a picture layer: the layer gets a new PNG, so undo brings the old one back. */
+  async function eraseImage(layerId: string, erases: EraseItem[]): Promise<void> {
+    const layer = getLayer(p, layerId);
+    if (!layer || layer.kind !== 'image') return;
+    const bmp = deps.assets.get(layer.asset);
+    if (!bmp) { say('That picture is still loading'); return; }
+    try {
+      const c = new OffscreenCanvas(bmp.width, bmp.height);
+      const g = c.getContext('2d')!;
+      g.drawImage(bmp, 0, 0);
+      const m = imageEraseMatrix(layer.transform, layer.w, layer.h, bmp.width, bmp.height);
+      for (const erase of erases) drawItem(g, { ...erase, transform: m }, deps.assets);
+      const blob = await c.convertToBlob({ type: 'image/png' });
+      const next = await decodeBitmap(blob);
+      const now = getLayer(p, layerId);
+      if (closed || !now || now.kind !== 'image' || now.asset !== layer.asset) { next.close(); return; } // moved on meanwhile
+      const id = newId();
+      deps.assets.put(id, next);
+      deps.assets.putBlob?.(id, blob);
+      eraseAssets.add(layer.asset);
+      eraseAssets.add(id);
+      commitProject(updateLayer(p, layerId, { asset: id }));
+    } catch (err) {
+      console.error('picture erase failed', err);
+      say('That erase did not work');
+    }
+  }
+
   function activeDrawingLayer() {
     const l = getLayer(p, p.activeLayerId);
     return l && l.kind === 'drawing' ? l : null;
@@ -1127,7 +1208,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     popover.close();
     if (tool === 'select') { startSelectPress(x, y); overlayDirty = true; return; }
     const drawing = route === 'erase' || isBrush(tool) || tool === 'shape' || tool === 'fill' || tool === 'lasso';
-    if (drawing && !activeDrawingLayer()) { say('Pick a drawing layer to draw'); return; }
+    if (drawing && !activeDrawingLayer() && !(route === 'erase' && activeImageLayer())) { say('Pick a drawing layer to draw'); return; }
     if (route === 'erase') {
       const item: EraseItem = { id: newId(), kind: 'erase', size: settings.eraser.size, points: [r2(x), r2(y)], transform: IDENTITY };
       // Preview the eraser as background-colored ink sharing the item's points; the real cut happens on lift.
@@ -1254,6 +1335,14 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const layer = activeDrawingLayer();
     if (l.kind === 'pick') {
       if (toolBeforePick) setTool(toolBeforePick);
+      return;
+    }
+    if (l.kind === 'erase' && !layer) {
+      const img = activeImageLayer();
+      if (img && l.item.points.length >= 2 && !(dismissPress && isTap(l.item))) queueImageErase(img.id, l.item, {
+        id: 'erase-preview', kind: 'stroke', brush: 'pen', color: p.background, size: l.item.size, opacity: 1,
+        points: l.item.points, boil: { type: 'none', strength: 0 }, seed: 0, transform: IDENTITY,
+      });
       return;
     }
     if (!layer) return;
@@ -1384,6 +1473,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       const t = viewMatrix(view);
       if (live.kind === 'shape') drawItem(ctx, { ...live.item, transform: t }, deps.assets); // a few dozen points at most
       else live.preview.render(ctx, t, live.predicted); // incremental: only the new segment is drawn each frame
+    }
+    if (eraseQueue.length) {
+      const t = viewMatrix(view);
+      for (const e of eraseQueue) drawItem(ctx, { ...e.look, transform: t }, deps.assets); // cuts still being made
     }
     if (live?.kind === 'lassofill') drawLassoFill(ctx, live.points);
     if ((live?.kind === 'pick' || fingerHold.picking) && pickPos) drawLoupe(ctx, pickPos);

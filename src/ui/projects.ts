@@ -1,4 +1,4 @@
-import { CANVAS_PRESETS, clampCanvasSize, closestPreset } from '../model/presets';
+import { CANVAS_PRESETS, clampCanvasSize, closestPreset, matchCanvasSize } from '../model/presets';
 import { probeVideo } from '../media/video-decode';
 import { isVideoFile } from '../model/video-sampling';
 import { createProject, newId } from '../model/project';
@@ -58,11 +58,15 @@ function aspectIcon(w: number, h: number): HTMLElement {
   return box;
 }
 
-export function openNewCanvasDialog(onCreate: (opts: { width: number; height: number; background: string }) => void): void {
+export function openNewCanvasDialog(onCreate: (opts: { width: number; height: number; background: string }) => void,
+  opts: { match?: [number, number] } = {}): void {
   const box = el('div', 'bp-newcanvas');
   box.appendChild(el('h2', 'bp-modal-title', 'New Canvas'));
   box.appendChild(el('div', 'bp-row-label', 'Aspect ratio'));
-  let w = 1080, h = 1920, bg = BACKGROUNDS[0];
+  // "Match": the imported file's own shape, sized like the presets. It comes first and is picked when given.
+  const presets = opts.match ? [{ label: 'Match', w: opts.match[0], h: opts.match[1] }, ...CANVAS_PRESETS] : CANVAS_PRESETS;
+  let [w, h] = opts.match ?? [1080, 1920];
+  let bg = BACKGROUNDS[0];
   const grid = el('div', 'bp-presets');
   const wIn = el('input', 'bp-num'), hIn = el('input', 'bp-num');
   for (const i of [wIn, hIn]) { i.type = 'number'; i.inputMode = 'numeric'; i.min = '16'; i.max = '4096'; }
@@ -72,10 +76,11 @@ export function openNewCanvasDialog(onCreate: (opts: { width: number; height: nu
     const [cw, ch] = clampCanvasSize(+wIn.value || 0, +hIn.value || 0);
     w = cw; h = ch;
     res.textContent = `${w} × ${h}`;
-    CANVAS_PRESETS.forEach((p, i) => presetBtns[i].classList.toggle('on', p.w === w && p.h === h));
+    let on = false; // only one lights up when Match equals a preset
+    presets.forEach((p, i) => { const hit = !on && p.w === w && p.h === h; on ||= hit; presetBtns[i].classList.toggle('on', hit); });
     if (fromPreset) { wIn.value = String(w); hIn.value = String(h); }
   };
-  CANVAS_PRESETS.forEach((p) => {
+  presets.forEach((p) => {
     const b = el('button', 'bp-preset');
     b.type = 'button';
     b.append(aspectIcon(p.w, p.h), el('span', '', p.label));
@@ -178,12 +183,24 @@ export function openProjectsScreen(root: HTMLElement, deps: ProjectsDeps): { clo
   const head = el('header', 'bp-phead');
   head.appendChild(el('h1', 'bp-ptitle', 'Boilpaint'));
   const openBtn = button('Open file', 'bp-openfile', () => fileInput.click());
+  const importBtn = button('Import photo or video', 'bp-openfile primary', () => mediaInput.click());
+  const mediaInput = el('input');
+  mediaInput.type = 'file';
+  mediaInput.accept = 'image/*,video/*';
+  mediaInput.hidden = true;
+  mediaInput.addEventListener('change', () => {
+    const f = mediaInput.files?.[0];
+    mediaInput.value = '';
+    if (f) void newFromMedia(f).catch((e) => { console.error(e); say('That file did not open'); });
+  });
   const fileInput = el('input');
   fileInput.type = 'file';
   // Drive and chat apps often label .boil files as octet-stream; listing it keeps them pickable. The contents are checked on open.
   fileInput.accept = '.boil,application/zip,application/octet-stream,video/*';
   fileInput.hidden = true;
-  head.append(openBtn, fileInput);
+  const headBtns = el('div', 'bp-phead-btns');
+  headBtns.append(importBtn, openBtn);
+  head.append(headBtns, fileInput, mediaInput);
   const grid = el('div', 'bp-pgrid');
   const toast = el('div', 'bp-toast');
   screen.append(head);
@@ -213,6 +230,20 @@ export function openProjectsScreen(root: HTMLElement, deps: ProjectsDeps): { clo
     const preset = closestPreset(w, h);
     const name = f.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Video drawing';
     deps.onCreated(createProject({ name, width: preset.w, height: preset.h, background: '#ffffff' }), undefined, f);
+  }
+
+  /** Home-screen import: New Canvas opens set to the file's own shape, then the editor imports the file into it. */
+  async function newFromMedia(f: File): Promise<void> {
+    let w = 1920, h = 1080;
+    if (isVideoFile(f)) {
+      try { const info = await probeVideo(f); if (info.width && info.height) [w, h] = info.rotation === 90 || info.rotation === 270 ? [info.height, info.width] : [info.width, info.height]; } catch (e) { console.warn(e); }
+    } else {
+      const bmp = await createImageBitmap(f, { imageOrientation: 'from-image' });
+      [w, h] = [bmp.width, bmp.height];
+      bmp.close();
+    }
+    const name = f.name.replace(/\.[^.]+$/, '').slice(0, 40) || nextDrawingName(metas.map((x) => x.name));
+    openNewCanvasDialog((o) => deps.onCreated(createProject({ name, ...o }), undefined, f), { match: matchCanvasSize(w, h) });
   }
 
   async function importFile(f: File): Promise<void> {

@@ -116,7 +116,7 @@ function confirmUnsaved(save: () => void, discard: () => void): void {
   box.appendChild(actions);
 }
 
-async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: Map<string, ImageBitmap>, startVideo?: Blob): Promise<void> {
+async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: Map<string, ImageBitmap>, startFile?: Blob): Promise<void> {
   await session?.close();
   screen?.close();
   screen = null;
@@ -134,6 +134,7 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
     get: (id) => bitmaps.get(id) ?? frames.get(id),
     ensure: (ids) => frames.ensure(ids.filter((id) => !bitmaps.has(id))),
     put: (id, bmp) => { bitmaps.set(id, bmp); },
+    release: (id) => { bitmaps.get(id)?.close(); bitmaps.delete(id); blobs.delete(id); }, // saved copies are swept on close
     putBlob: (id, blob) => {
       blobs.set(id, blob);
       if (storageOk) void putAsset(latest.id, id, blob).catch((e) => { console.error('asset save failed', e); saveFailed(); });
@@ -209,8 +210,8 @@ async function startEditor(initial: Project, blobs: Map<string, Blob>, bitmaps: 
 
   const opts: EditorDeps = {
     assets,
-    startVideo,
-    onStartVideoDropped: () => {
+    startFile,
+    onStartFileDropped: () => {
       const id = latest.id;
       void end().then(async () => {
         session = null;
