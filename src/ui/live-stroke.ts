@@ -5,7 +5,7 @@ import type { BrushId, Mat2D, StrokeItem } from '../model/types';
 
 type Ctx = OffscreenCanvasRenderingContext2D;
 /** One thing between where the pen went down and where it is now: cheap, so redrawn whole each frame. */
-const WHOLE = new Set<BrushId>(['staple', 'coffee']);
+const WHOLE = new Set<BrushId>(['staple', 'coffee', 'masking']);
 /** Scattered marks: each piece gets its own seed so the pieces don't repeat the same pattern. */
 const RESEED = new Set<BrushId>(['spray', 'glitter', 'photocopy', 'linocut']);
 /** See-through brushes drawn at full strength piece by piece and faded once at blit time, so the joins don't bead. */

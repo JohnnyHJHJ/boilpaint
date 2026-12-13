@@ -20,6 +20,7 @@ import { effectDepth, isLassoPaper, LASSO_LOOKS, LASSO_NOTES, LASSO_PAPER, lasso
 import { openVideoImport } from './import-video';
 import { isVideoFile } from '../model/video-sampling';
 import { setScan } from '../model/scan';
+import { hasTape, peelTape } from '../model/peel';
 import {
   IDENTITY, isPlaced, type BrushId, type PaperType, type DrawingLayer, type DrawItem, type EraseItem, type FillEffect, type ImageLayer, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
   type StickerLayer,
@@ -136,6 +137,11 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let imagePreview: { layerId: string; m: Mat2D } | null = null;
   let live: Live | null = null;
   let pathFor: string | null = null; // a sticker waiting for its path: the next line drawn is the path
+  let peelBtn: HTMLButtonElement | null = null; // shows while the layer you're on has masking tape on this frame
+  /** Shows "Peel tape" when there is masking tape on the layer and frame you're on (not while playing). */
+  function syncPeel(): void {
+    if (peelBtn) peelBtn.hidden = playing || !hasTape(full, p.activeLayerId, cur);
+  }
   let view: View = { scale: 1, tx: 0, ty: 0, rotation: 0 };
   let dpr = window.devicePixelRatio || 1;
   let dirty = true, overlayDirty = true, lastBf = -1, raf = 0, closed = false, filling = false, dismissPress = false;
@@ -285,7 +291,17 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     leave: () => setAnimView(false),
   });
 
-  shell.append(stage, stepper, top, rail.root, palette.root, frameBar, timeline.root, bar, toast, unfocusBtn, showTopBtn);
+  peelBtn = el('button', 'bp-peel', 'Peel tape');
+  peelBtn.type = 'button';
+  peelBtn.title = 'Peel the masking tape off: the paint over it lifts away with it';
+  peelBtn.addEventListener('click', () => {
+    if (!hasTape(full, p.activeLayerId, cur)) return;
+    endSelection(true);
+    commitFull(peelTape(full, p.activeLayerId, cur));
+    say('Tape peeled');
+  });
+  syncPeel();
+  shell.append(stage, stepper, peelBtn, top, rail.root, palette.root, frameBar, timeline.root, bar, toast, unfocusBtn, showTopBtn);
   shell.classList.toggle('bp-animview', animView);
   shell.style.setProperty('--bp-ui', String(uiScale / 100));
   shell.classList.toggle('bp-notop', topHidden);
@@ -380,6 +396,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let refreshPopLayers: (() => void) | null = null;
   const refreshLayers = () => { refreshPopLayers?.(); studio?.refreshLayers(); };
   function changed(): void {
+    syncPeel();
     preparedFor = -1; // an edit while playing: build the next drawing again
     deps.onChange(full);
     onion = null;
@@ -438,7 +455,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     overlayDirty = true;
     pushGL();
     refreshFrames();
-    if (!fromPlayback) { syncSelect(); refreshLayers(); }
+    if (!fromPlayback) { syncSelect(); refreshLayers(); syncPeel(); }
   }
   /** Seconds into the animation: where animated stickers are in their own loops. */
   function stickerClock(): number {
@@ -459,6 +476,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     playV0 = cur * animHold(animOf(full));
     overlayDirty = true;
     refreshFrames();
+    syncPeel();
   }
   function stopPlay(): void {
     if (!playing) return;
@@ -469,6 +487,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     syncSelect(); // a picture or sticker gets its move box back
     refreshFrames();
     refreshLayers();
+    syncPeel();
   }
   /** `onlyLayer`: the ⧉ buttons' setting (copy just the layer you're on); Duplicate always copies everything. */
   function addFrame(copy: boolean, onlyLayer = false): void {
@@ -1786,7 +1805,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const effect = lassoLook === 'fill' ? undefined : lassoLook;
     const depth = effectDepth(p.width, p.height);
     // A torn edge wanders in and out of the loop you drew.
-    const loop = effect === 'torn' ? roughenLoop(pts, depth * 0.5, randomSeed()) : pts;
+    const loop = effect === 'torn' || effect === 'collage' ? roughenLoop(pts, depth * 0.5, randomSeed()) : pts;
     try {
       const mc = new OffscreenCanvas(box.w, box.h);
       const g = mc.getContext('2d')!;

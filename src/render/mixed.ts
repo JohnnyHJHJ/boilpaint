@@ -3,7 +3,7 @@ import { mulberry32 } from '../model/rng';
 import type { BrushId, FillItem } from '../model/types';
 import {
   TILE, at, cutBy, hasPress, layered, lerpAt, makeTile, maskAt, pointsBounds, pressurePath, scratch, strokePath, tintIn, walk,
-  type Bounds, type Ctx, type Press,
+  type Bounds, type Ctx, type Press, type Rng,
 } from './brushes';
 
 // Mixed-media brushes and lasso looks: paper, print, paint and found objects.
@@ -244,35 +244,95 @@ function drawWatercolor(ctx: Ctx, pts: number[], color: string, size: number, op
       soft(s, b, size * 0.05 * k, (g) => { g.strokeStyle = g.fillStyle = color; line(g, pts, size, smooth, pr); });
     },
     (s, b) => {
-      if (!live.on) {
-        // A softened copy is strong in the middle and weak at the edge: taking it away thins the middle, so the
-        // edge pools. It needs the whole stroke, so it waits for the pen to lift.
-        const [x0, y0, x1, y1] = b;
-        const w = x1 - x0, h = y1 - y0;
-        const copy = scratch('wc-copy', s.canvas.width, s.canvas.height);
-        const cg = copy.getContext('2d')!;
-        cg.setTransform(1, 0, 0, 1, 0, 0);
-        cg.globalCompositeOperation = 'copy';
-        cg.drawImage(s.canvas, x0, y0, w, h, x0, y0, w, h);
-        cg.globalCompositeOperation = 'source-over';
-        // The softened copy: drawn small and scaled back up.
-        const kk = Math.max(1, size * 0.28 * k * 1.3);
-        const sw = Math.ceil(w / kk) + 2, sh = Math.ceil(h / kk) + 2;
-        const small = scratch('wc-small', sw, sh);
-        const sg = small.getContext('2d')!;
-        sg.setTransform(1, 0, 0, 1, 0, 0);
-        sg.globalCompositeOperation = 'copy';
-        sg.imageSmoothingEnabled = true;
-        sg.drawImage(copy, x0, y0, w, h, 1, 1, w / kk, h / kk);
-        sg.globalCompositeOperation = 'source-over';
-        s.save();
-        s.setTransform(1, 0, 0, 1, 0, 0);
-        s.globalCompositeOperation = 'destination-out';
-        s.globalAlpha = 0.55;
-        s.imageSmoothingEnabled = true;
-        s.drawImage(small, 0, 0, sw, sh, x0 - kk, y0 - kk, sw * kk, sh * kk);
-        s.restore();
+      if (!live.on) poolEdge(s, b, size, k);
+      tileOver(s, getSpeck(), seed, b, 'destination-out', 0.5);
+    });
+}
+
+/**
+ * A softened copy is strong in the middle and weak at the edge: taking it away thins the middle, so the edge pools.
+ * It needs the whole stroke, so watercolors call it when the pen lifts.
+ */
+function poolEdge(s: Ctx, b: Bounds, size: number, k: number): void {
+  const [x0, y0, x1, y1] = b;
+  const w = x1 - x0, h = y1 - y0;
+  const copy = scratch('wc-copy', s.canvas.width, s.canvas.height);
+  const cg = copy.getContext('2d')!;
+  cg.setTransform(1, 0, 0, 1, 0, 0);
+  cg.globalCompositeOperation = 'copy';
+  cg.drawImage(s.canvas, x0, y0, w, h, x0, y0, w, h);
+  cg.globalCompositeOperation = 'source-over';
+  // The softened copy: drawn small and scaled back up.
+  const kk = Math.max(1, size * 0.28 * k * 1.3);
+  const sw = Math.ceil(w / kk) + 2, sh = Math.ceil(h / kk) + 2;
+  const small = scratch('wc-small', sw, sh);
+  const sg = small.getContext('2d')!;
+  sg.setTransform(1, 0, 0, 1, 0, 0);
+  sg.globalCompositeOperation = 'copy';
+  sg.imageSmoothingEnabled = true;
+  sg.drawImage(copy, x0, y0, w, h, 1, 1, w / kk, h / kk);
+  sg.globalCompositeOperation = 'source-over';
+  s.save();
+  s.setTransform(1, 0, 0, 1, 0, 0);
+  s.globalCompositeOperation = 'destination-out';
+  s.globalAlpha = 0.55;
+  s.imageSmoothingEnabled = true;
+  s.drawImage(small, 0, 0, sw, sh, x0 - kk, y0 - kk, sw * kk, sh * kk);
+  s.restore();
+}
+
+/** Cauliflower blooms (backruns): where wet paint crept back into drying paint, a pale patch with a dark frilly rim. */
+function blooms(s: Ctx, pts: number[], size: number, seed: number, color: string): void {
+  const rnd = mulberry32((seed * 7 + 1) >>> 0);
+  const n = pts.length / 2;
+  if (n < 1) return;
+  let len = 0;
+  for (let i = 1; i < n; i++) len += Math.hypot(pts[i * 2] - pts[i * 2 - 2], pts[i * 2 + 1] - pts[i * 2 - 1]);
+  const count = Math.min(5, 1 + Math.floor(len / (size * 3)));
+  for (let c = 0; c < count; c++) {
+    const at = Math.floor(rnd() * n);
+    const cx = pts[at * 2] + (rnd() - 0.5) * size * 0.3, cy = pts[at * 2 + 1] + (rnd() - 0.5) * size * 0.3;
+    const r = size * (0.3 + rnd() * 0.3);
+    // An uneven blob with a frilly rim: a few slow wobbles plus many small bumps, each its own size.
+    const waves = [2, 3, 5, 9, 14, 21].map((h) => [h, (h < 6 ? 0.08 : 0.035) * (0.4 + rnd()), rnd() * 6.28]);
+    const path = new Path2D();
+    for (let a = 0; a <= 120; a++) {
+      const t = (a / 120) * Math.PI * 2;
+      let rr = r;
+      for (const [h, amp, ph] of waves) rr += r * amp * Math.sin(t * h + ph);
+      const x = cx + Math.cos(t) * rr, y = cy + Math.sin(t) * rr;
+      if (a === 0) path.moveTo(x, y); else path.lineTo(x, y);
+    }
+    path.closePath();
+    s.save();
+    s.globalCompositeOperation = 'destination-out';
+    s.globalAlpha = 0.3;
+    s.fill(path);
+    s.globalCompositeOperation = 'source-atop'; // the rim only where there is paint
+    s.globalAlpha = 0.9;
+    s.strokeStyle = color;
+    s.lineWidth = Math.max(1, size * 0.035);
+    s.lineJoin = 'round';
+    s.stroke(path);
+    s.restore();
+  }
+}
+
+/** Wet watercolor: it bleeds a little past the line, pools at the edge and dries with cauliflower blooms. */
+function drawBloom(ctx: Ctx, pts: number[], color: string, size: number, opacity: number, seed: number, smooth: boolean, pr?: Press): void {
+  const k = scaleOf(ctx);
+  layered(ctx, pointsBounds(pts, size / 2 + size * 0.45 + 2), live.on ? opacity : opacity * 0.8,
+    (s, b) => {
+      s.strokeStyle = s.fillStyle = color;
+      if (!live.on) { // the bleed: a faint wider wash that spread after the pen lifted
+        s.globalAlpha = 0.3;
+        soft(s, b, size * 0.22 * k, (g) => { g.strokeStyle = g.fillStyle = color; line(g, pts, size * 1.4, smooth, pr); });
+        s.globalAlpha = 1;
       }
+      soft(s, b, size * 0.05 * k, (g) => { g.strokeStyle = g.fillStyle = color; line(g, pts, size, smooth, pr); });
+    },
+    (s, b) => {
+      if (!live.on) { poolEdge(s, b, size, k); blooms(s, pts, size, seed, color); }
       tileOver(s, getSpeck(), seed, b, 'destination-out', 0.5);
     });
 }
@@ -494,7 +554,7 @@ function drawHalftone(ctx: Ctx, pts: number[], color: string, size: number, opac
 }
 
 /** One strip of tape from a to b: see-through, with torn ends and fine lengthwise streaks. Strip k has its own randomness. */
-export function drawTapeStrip(ctx: Ctx, ax: number, ay: number, bx: number, by: number, color: string, size: number, opacity: number, seed: number, k: number): void {
+export function drawTapeStrip(ctx: Ctx, ax: number, ay: number, bx: number, by: number, color: string, size: number, opacity: number, seed: number, k: number, cutOnly = false): void {
   const rnd = mulberry32((seed + Math.imul(k + 1, 0x9e3779b1)) >>> 0);
   const hw = size / 2;
   const tooth = Math.max(1.5, size * 0.07);
@@ -519,6 +579,7 @@ export function drawTapeStrip(ctx: Ctx, ax: number, ay: number, bx: number, by: 
   outline.lineTo(sx - nx * hw, sy - ny * hw);
   end(sx, sy, -1);
   outline.closePath();
+  if (cutOnly) { ctx.globalAlpha = 1; ctx.fill(outline); return; } // a peeled strip: just its outline
   ctx.globalAlpha = opacity * 0.72;
   ctx.fillStyle = color;
   ctx.fill(outline);
@@ -557,12 +618,25 @@ function drawTape(ctx: Ctx, pts: number[], color: string, size: number, opacity:
   for (let i = 1; i < n; i++) drawTapeStrip(ctx, runs[i * 2 - 2], runs[i * 2 - 1], runs[i * 2], runs[i * 2 + 1], color, size, opacity, seed, i - 1);
 }
 
+/** Masking tape's color: it's always the beige paper kind. */
+const MASKING = '#e2d2a2';
+
+/** Fills the outline of every strip of a tape stroke (laid as tape would lay it), for cutting a peeled strip out. */
+export function drawTapeCut(ctx: Ctx, pts: number[], size: number, seed: number): void {
+  const runs = tapeRuns(pts, size);
+  const n = runs.length / 2;
+  if (n === 1) { drawTapeStrip(ctx, runs[0], runs[1], runs[0], runs[1], '#000', size, 1, seed, 0, true); return; }
+  for (let i = 1; i < n; i++) drawTapeStrip(ctx, runs[i * 2 - 2], runs[i * 2 - 1], runs[i * 2], runs[i * 2 + 1], '#000', size, 1, seed, i - 1, true);
+}
+
 /** Draws the mixed-media brushes; false for the others. */
 export function drawMixedBrush(ctx: Ctx, brush: BrushId, pts: number[], color: string, size: number, opacity: number,
   seed: number, smooth: boolean, pr?: Press): boolean {
   switch (brush) {
     case 'halftone': drawHalftone(ctx, pts, color, size, opacity, pr); return true;
     case 'tape': drawTape(ctx, pts, color, size, opacity, seed); return true;
+    case 'masking': drawTape(ctx, pts, MASKING, size, Math.min(1, opacity) * 1.35, seed); return true;
+    case 'bloom': drawBloom(ctx, pts, color, size, opacity, seed, smooth, pr); return true;
     case 'fold': drawFold(ctx, pts, size, opacity); return true;
     case 'riso': drawRiso(ctx, pts, color, size, opacity, seed, smooth, pr); return true;
     case 'linocut': drawLinocut(ctx, pts, color, size, opacity, seed, smooth, pr); return true;
@@ -589,6 +663,64 @@ function seedOf(id: string): number {
  * Cut paper, crumple, rubber stamp and scribble fill, drawn into `o` (mask px, margin P). Returns false for the
  * other looks.
  */
+/**
+ * What's printed on a collage scrap, in `ink`, over a W x H scratch, turned a little: newspaper columns (0), ledger
+ * lines (1), graph paper (2) or sheet music (3). `u`: the type size, px.
+ */
+function printPattern(g: Ctx, kind: number, ink: string, rnd: Rng, u: number, W: number, H: number): void {
+  const R = Math.hypot(W, H) / 2 + u * 4;
+  g.translate(W / 2, H / 2);
+  g.rotate((rnd() - 0.5) * 0.7);
+  g.fillStyle = g.strokeStyle = ink;
+  const cap = 20000; // marks at most: a huge scrap prints coarser rather than slower
+  let marks = 0;
+  if (kind === 0) { // newspaper: columns of grey word blocks, now and then a bold headline
+    g.globalAlpha = 0.7;
+    const colW = u * 14, gut = u * 1.6;
+    for (let x0 = -R; x0 < R && marks < cap; x0 += colW + gut) {
+      for (let y = -R; y < R && marks < cap; y += u * 1.5) {
+        const head = rnd() < 0.025;
+        const hgt = head ? u * 1.4 : u * 0.42;
+        for (let x = x0; x < x0 + colW && marks < cap;) {
+          const w = Math.min(x0 + colW - x, u * (head ? 3 + rnd() * 5 : 1.2 + rnd() * 4));
+          g.fillRect(x, y, w, hgt);
+          marks++;
+          x += w + u * (head ? 0.9 : 0.55);
+        }
+        if (head) y += u * 1.2;
+      }
+    }
+  } else if (kind === 1) { // ledger: ruled lines and a double margin
+    g.globalAlpha = 0.8;
+    g.lineWidth = Math.max(1, u * 0.16);
+    for (let y = -R; y < R; y += u * 2.3) { g.beginPath(); g.moveTo(-R, y); g.lineTo(R, y); g.stroke(); }
+    g.globalAlpha = 0.95;
+    const mx = -R * 0.2 + rnd() * R * 0.4;
+    for (const dx of [0, u * 0.5]) { g.beginPath(); g.moveTo(mx + dx, -R); g.lineTo(mx + dx, R); g.stroke(); }
+    for (let x = mx + u * 6; x < R; x += u * 6) { g.globalAlpha = 0.45; g.beginPath(); g.moveTo(x, -R); g.lineTo(x, R); g.stroke(); }
+  } else if (kind === 2) { // graph paper: a fine grid, every fifth line stronger
+    let i = 0;
+    for (let v = -R; v < R; v += u * 1.4, i++) {
+      g.lineWidth = Math.max(0.8, u * (i % 5 === 0 ? 0.18 : 0.1));
+      g.globalAlpha = i % 5 === 0 ? 0.9 : 0.55;
+      g.beginPath(); g.moveTo(-R, v); g.lineTo(R, v); g.moveTo(v, -R); g.lineTo(v, R); g.stroke();
+    }
+  } else { // sheet music: staves of five lines with a few notes
+    g.lineWidth = Math.max(1, u * 0.13);
+    for (let y0 = -R; y0 < R && marks < cap; y0 += u * 7.5) {
+      g.globalAlpha = 0.9;
+      for (let l = 0; l < 5; l++) { g.beginPath(); g.moveTo(-R, y0 + l * u * 0.85); g.lineTo(R, y0 + l * u * 0.85); g.stroke(); }
+      g.globalAlpha = 1;
+      for (let x = -R + rnd() * u * 4; x < R && marks < cap; x += u * (2.5 + rnd() * 3)) {
+        const y = y0 + Math.floor(rnd() * 9) * u * 0.425;
+        g.beginPath(); g.ellipse(x, y, u * 0.55, u * 0.4, -0.4, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.moveTo(x + u * 0.5, y); g.lineTo(x + u * 0.5, y - u * 3); g.stroke();
+        marks++;
+      }
+    }
+  }
+}
+
 export function drawMixedFill(o: Ctx, it: FillItem, mask: ImageBitmap, P: number, W: number, H: number, d: number): boolean {
   const put = (c: OffscreenCanvas, alpha: number) => { o.globalAlpha = alpha; o.drawImage(c, 0, 0); o.globalAlpha = 1; };
   const rnd = mulberry32(seedOf(it.id));
@@ -606,6 +738,27 @@ export function drawMixedFill(o: Ctx, it: FillItem, mask: ImageBitmap, P: number
       cutBy(lit, mask, P + Math.max(1, d * 0.15), P + Math.max(1, d * 0.15), 'destination-out');
       tintIn(lit, W, H, '#fff');
       put(lit, 0.45);
+      return true;
+    }
+    case 'collage': {
+      // A torn scrap of printed paper: a soft shadow, a white torn rim on the top-left, then the printed face.
+      const sh = maskAt('fx-a', mask, W, H, P + d * 0.3, P + d * 0.5, d * 0.5);
+      tintIn(sh, W, H, '#000');
+      cutBy(sh, mask, P, P, 'destination-out');
+      put(sh, 0.35);
+      const rim = maskAt('fx-a', mask, W, H, P, P);
+      tintIn(rim, W, H, '#fdfbf4');
+      put(rim, 1);
+      const face = maskAt('fx-c', mask, W, H, P, P);
+      cutBy(face, mask, P + d * 0.45, P + d * 0.3, 'destination-in');
+      const kind = Math.floor(rnd() * 4);
+      tintIn(face, W, H, ['#efebdf', '#f6f2e3', '#f3f5ee', '#f5efe0'][kind]);
+      const g = face.getContext('2d')!;
+      g.save();
+      g.globalCompositeOperation = 'source-atop';
+      printPattern(g, kind, it.color, rnd, Math.max(3, d * 0.9), W, H);
+      g.restore();
+      put(face, 1);
       return true;
     }
     case 'crumple': {

@@ -12,7 +12,7 @@ export function getLayer(p: Project, id: string): Layer | undefined {
   return p.layers.find((l) => l.id === id);
 }
 
-function drawingLayer(name: string): DrawingLayer {
+export function drawingLayer(name: string): DrawingLayer {
   return { kind: 'drawing', id: newId(), name, visible: true, opacity: 1, items: [] };
 }
 
