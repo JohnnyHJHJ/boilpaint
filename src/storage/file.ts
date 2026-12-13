@@ -49,6 +49,10 @@ function validLayer(l: unknown): boolean {
 
 /** Optional per-layer settings that don't make a layer unreadable: kept when valid, dropped when not. */
 function sanitizeLayerExtras(l: Layer): Layer {
+  if (l.kind === 'drawing') {
+    const { boilSpeed, ...rest } = l;
+    return ['half', 'quarter', 'still'].includes(boilSpeed as string) ? l : rest;
+  }
   if (l.kind !== 'sticker') return l;
   const { start, path, ...rest } = l as StickerLayer & { start?: unknown; path?: unknown };
   const out: StickerLayer = rest;

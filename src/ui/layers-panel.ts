@@ -220,6 +220,12 @@ export function buildLayersPanel(ctx: LayersCtx): { box: HTMLElement; refresh():
   function renderExtra(p: Project): void {
     extra.replaceChildren();
     const l = getLayer(p, p.activeLayerId);
+    if (l?.kind === 'drawing') {
+      extra.appendChild(el('div', 'bp-row-label bp-sub', 'Boil speed'));
+      const speeds = { same: 'Same', half: 'Half', quarter: 'Quarter', still: 'Still' };
+      extra.appendChild(chips<keyof typeof speeds>(['same', 'half', 'quarter', 'still'], speeds, l.boilSpeed ?? 'same',
+        (v) => edit((q) => updateLayer(q, l.id, { boilSpeed: v === 'same' ? undefined : v }))));
+    }
     if (l?.kind === 'drawing' && frameCount(p) > 1) {
       extra.appendChild(el('div', 'bp-row-label bp-sub', 'Frames'));
       const labels = { still: 'Same on every frame', anim: 'Animated' };
@@ -227,6 +233,7 @@ export function buildLayersPanel(ctx: LayersCtx): { box: HTMLElement; refresh():
       if (isAnimated(l)) extra.appendChild(el('p', 'bp-note', 'Making it the same on every frame keeps only the frame you see.'));
       return;
     }
+    if (l?.kind === 'drawing') return;
     if (l?.kind === 'sticker') {
       const n = frameCount(p);
       if (n < 2) { extra.appendChild(el('p', 'bp-note', 'Add frames to make this sticker appear later or move along a path.')); return; }

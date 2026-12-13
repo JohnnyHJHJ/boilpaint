@@ -1,3 +1,4 @@
+import { layerBoilFrame } from '../model/timing';
 import { apply, invert, itemBounds } from '../model/geometry';
 import { splitRuns, type Run } from '../model/runs';
 import type { InsideBlend } from '../model/types';
@@ -619,6 +620,7 @@ export class Compositor {
     }
     const st = this.layers.get(Compositor.stateKey(layer));
     if (!st) return;
+    if (layer.kind === 'drawing') fi = layerBoilFrame(fi, layer.boilSpeed);
     const baked = st.bake && st.bake.bounds ? st.bake : null;
     const texByKey = new Map<string, WebGLTexture>();
     for (const rt of st.textures.values()) texByKey.set(rt.key, rt.tex);

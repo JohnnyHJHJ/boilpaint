@@ -35,7 +35,9 @@ export type DrawItem = Exclude<Item, EraseItem>;
  * A drawing layer. A layer that is animated keeps one item list per animation frame in `frames` (its `items` is then
  * empty in storage; the editor works on a view where `items` is the current frame, see model/anim.ts).
  */
-export interface DrawingLayer { kind: 'drawing'; id: string; name: string; visible: boolean; opacity: number; items: Item[]; frames?: Item[][] }
+/** How fast a layer boils next to the rest: half (each shape held twice as long), quarter, or still (it never moves). */
+export type BoilSpeed = 'half' | 'quarter' | 'still';
+export interface DrawingLayer { kind: 'drawing'; id: string; name: string; visible: boolean; opacity: number; items: Item[]; frames?: Item[][]; boilSpeed?: BoilSpeed }
 export interface ImageLayer { kind: 'image'; id: string; name: string; visible: boolean; opacity: number; asset: string; w: number; h: number; transform: Mat2D; boil: BoilSetting; posterize: number /* 0 = off, else 2..32 */ }
 /**
  * An imported video: one picture asset per animation frame (`frames` always has the animation's frame count; short
