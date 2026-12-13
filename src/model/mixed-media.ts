@@ -159,7 +159,7 @@ export function pointAtDistance(pts: number[], dist: number): [number, number] {
 export function strokeSpill(brush: BrushId, size: number, pts: number[]): number {
   switch (brush) {
     case 'halftone': case 'riso': case 'watercolor': case 'photocopy': return Math.ceil(size * 0.3);
-    case 'bloom': return Math.ceil(size * 0.4); // it bleeds past the line
+    case 'bloom': return Math.ceil(size * 0.75); // the bleed is wider than the line, and softened
     case 'charcoal': return Math.ceil(size * 0.6);
     case 'fold': return Math.ceil(size * 0.5);
     case 'staple': return size;

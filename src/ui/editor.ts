@@ -9,7 +9,7 @@ import { History, assetsInUse } from '../model/history';
 import { mul, pointsBox } from '../model/geometry';
 import { addImageLayer, appendItem, getLayer, moveLayer, newId, removeItems, updateLayer } from '../model/project';
 import { lassoSelect, transformItems } from '../model/select';
-import { boilFrameAt } from '../model/timing';
+import { boilFrameAt, slowestBoil } from '../model/timing';
 import {
   ANIM_FPS, MAX_ANIM_FRAMES, animFrameAt, animHold, animOf, atFrame, copyFrame, deleteFrame, frameCount, frameSig, frameTag, insertFrame, insertFrameAt,
   isAnimated, moveFrame, pasteFrame, setFrameTag, type FrameClip,
@@ -297,7 +297,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   peelBtn.addEventListener('click', () => {
     if (!hasTape(full, p.activeLayerId, cur)) return;
     endSelection(true);
-    commitFull(peelTape(full, p.activeLayerId, cur));
+    const next = peelTape(full, p.activeLayerId, cur);
+    if (next.layers.length > MAX_LAYERS) { say(`Peeling needs a new layer: layer limit reached (${MAX_LAYERS})`); return; }
+    commitFull(next);
     say('Tape peeled');
   });
   syncPeel();
@@ -435,7 +437,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     let next: Project = same ? r : { ...r, timing: { ...full.timing } };
     next = { ...next, paper: full.paper, scan: full.scan }; // paper and Print & scan are settings too
     const a = animOf(full);
-    if (next.anim || full.anim) next = setAnim(next, { fps: undoFps(r, full), onion: a.onion }); // an import's fps change undoes with it
+    if (next.anim || full.anim) next = setAnim(next, { fps: undoFps(r, full), onion: a.onion, pingpong: a.pingpong }); // an import's fps change undoes with it
     full = next;
     cur = Math.min(cur, frameCount(full) - 1);
     p = atFrame(full, cur);
@@ -924,6 +926,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   // ---------- tools ----------
   /** `keepSaved`: a return to the brush in use (after the eraser, say) keeps a saved brush on. */
   function setTool(t: ToolId, keepSaved = !isBrush(tool)): void {
+    pathFor = null; // picking a tool cancels a sticker path that wasn't drawn yet
     if (tool === 'select' && t !== 'select') endSelection(true);
     if (isBrush(t)) lastBrush = t;
     if (activeSaved && (lastBrush !== activeSaved.brush || (isBrush(t) && !keepSaved))) leaveSaved();
@@ -2225,7 +2228,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
         prepareMs = performance.now() - t0;
       }
     }
-    const bf = boilFrameAt(Math.floor((now * 24) / 1000), p.timing);
+    const bf = boilFrameAt(Math.floor((now * 24) / 1000), p.timing, slowestBoil(p.layers));
     if (glLost || exporting) {
       // nothing to draw with (lost), or nothing to draw (suspended for the export): the canvas keeps its last frame
     } else if (dirty || bf !== lastBf) {

@@ -660,10 +660,6 @@ function seedOf(id: string): number {
 }
 
 /**
- * Cut paper, crumple, rubber stamp and scribble fill, drawn into `o` (mask px, margin P). Returns false for the
- * other looks.
- */
-/**
  * What's printed on a collage scrap, in `ink`, over a W x H scratch, turned a little: newspaper columns (0), ledger
  * lines (1), graph paper (2) or sheet music (3). `u`: the type size, px.
  */
@@ -721,6 +717,10 @@ function printPattern(g: Ctx, kind: number, ink: string, rnd: Rng, u: number, W:
   }
 }
 
+/**
+ * Cut paper, collage scrap, crumple, rubber stamp and scribble fill, drawn into `o` (mask px, margin P). Returns false for the
+ * other looks.
+ */
 export function drawMixedFill(o: Ctx, it: FillItem, mask: ImageBitmap, P: number, W: number, H: number, d: number): boolean {
   const put = (c: OffscreenCanvas, alpha: number) => { o.globalAlpha = alpha; o.drawImage(c, 0, 0); o.globalAlpha = 1; };
   const rnd = mulberry32(seedOf(it.id));

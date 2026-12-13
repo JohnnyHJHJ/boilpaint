@@ -86,6 +86,7 @@ export function mergeDownBlocker(p: Project, id: string): string | null {
   if (!upper.visible || !lower.visible) return "Can't merge: a hidden layer";
   if (upper.opacity < 1 || lower.opacity < 1) return "Can't merge: a see-through layer";
   if (upper.frames || lower.frames) return "Can't merge: an animated layer";
+  if ((upper.boilSpeed ?? 'same') !== (lower.boilSpeed ?? 'same')) return "Can't merge: the layers boil at different speeds";
   // Its eraser strokes would cut the layer below too.
   if (upper.items.some((it) => it.kind === 'erase')) return "Can't merge: layer has erased parts";
   return null;

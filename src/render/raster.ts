@@ -45,7 +45,7 @@ export function opsBounds(ops: readonly RunOp[], w: number, h: number): Box | nu
     const t = it.transform;
     const sc = Math.max(Math.hypot(t[0], t[1]), Math.hypot(t[2], t[3]));
     if (it.kind === 'erase') {
-      const r = (it.size / 2) * sc + 2;
+      const r = (it.tape !== undefined ? 0.6 * it.size : it.size / 2) * sc + 2; // a peeled tape strip's corners reach further
       for (let i = 0; i + 1 < it.points.length; i += 2) {
         const [x, y] = apply(t, it.points[i], it.points[i + 1]);
         x0 = Math.min(x0, x - r); y0 = Math.min(y0, y - r); x1 = Math.max(x1, x + r); y1 = Math.max(y1, y + r);

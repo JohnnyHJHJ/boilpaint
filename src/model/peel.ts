@@ -1,7 +1,9 @@
 import { drawingLayer, newId } from './project';
-import type { DrawingLayer, EraseItem, Item, Project, StrokeItem } from './types';
+import type { DrawingLayer, EraseItem, Item, Project, ShapeItem, StrokeItem } from './types';
 
-const isTape = (it: Item): it is StrokeItem => it.kind === 'stroke' && it.brush === 'masking';
+/** Masking tape: a stroke, or a straight line laid with the Shapes tool. */
+const isTape = (it: Item): it is StrokeItem | ShapeItem => (it.kind === 'stroke' || (it.kind === 'shape' && it.shape === 'line')) && it.brush === 'masking';
+const tapePoints = (t: StrokeItem | ShapeItem): number[] => (t.kind === 'stroke' ? t.points.slice() : [...t.a, ...t.b]);
 
 /** The items a drawing layer shows on frame `cel` (its own list when it isn't animated). */
 const itemsOn = (l: DrawingLayer, cel: number): Item[] => (l.frames ? l.frames[cel] ?? [] : l.items);
@@ -28,8 +30,10 @@ export function peelTape(p: Project, layerId: string, cel: number): Project {
   const under = items.slice(0, first);
   const after = items.slice(first);
   const cuts: EraseItem[] = after.filter(isTape).map((t) => ({
-    id: newId(), kind: 'erase', size: t.size, points: t.points.slice(), transform: t.transform, tape: t.seed,
+    id: newId(), kind: 'erase', size: t.size, points: tapePoints(t), transform: t.transform, tape: t.seed,
   }));
+  // Erasers used after the tape still erase what was under it, so they stay below with it.
+  const keptErase = after.filter((it) => it.kind === 'erase');
   const peeled = [...after.filter((it) => !isTape(it)), ...cuts];
   const put = (layer: DrawingLayer, list: Item[]): DrawingLayer => layer.frames
     ? { ...layer, frames: layer.frames.map((f, i) => (i === cel ? list : f)) }
@@ -41,6 +45,7 @@ export function peelTape(p: Project, layerId: string, cel: number): Project {
   const top: DrawingLayer = l.frames
     ? { ...base, items: [], frames: l.frames.map((_, i) => (i === cel ? peeled : [])), ...(l.boilSpeed ? { boilSpeed: l.boilSpeed } : {}) }
     : { ...base, items: peeled, ...(l.boilSpeed ? { boilSpeed: l.boilSpeed } : {}) };
-  const layers = [...p.layers.slice(0, idx), put(l, under), top, ...p.layers.slice(idx + 1)];
+  const shown = { ...top, opacity: l.opacity, visible: l.visible };
+  const layers = [...p.layers.slice(0, idx), put(l, [...under, ...keptErase]), shown, ...p.layers.slice(idx + 1)];
   return { ...p, updatedAt: Date.now(), layers };
 }

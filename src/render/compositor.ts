@@ -1,4 +1,4 @@
-import { layerBoilFrame } from '../model/timing';
+import { layerBoilFrame, slowestBoil } from '../model/timing';
 import { apply, invert, itemBounds } from '../model/geometry';
 import { splitRuns, type Run } from '../model/runs';
 import type { InsideBlend } from '../model/types';
@@ -286,7 +286,8 @@ export class Compositor {
     // Paper and Print & scan are laid over the artboard here, after compositing: the eyedropper (readPixel) still sees
     // the true colors. Print & scan on Plain paper still gets a light Sketch grain.
     const scan = scanOn(p) ? p.scan! : null;
-    const seed = sheetSeed(opts.cel ?? 0, fi, p.anim?.count ?? 1);
+    const bfi = fi % Math.max(1, Math.floor(p.timing.frames)); // the boil frame (fi is a step of a possibly longer loop)
+    const seed = sheetSeed(opts.cel ?? 0, bfi, p.anim?.count ?? 1);
     const paperOn = !!p.paper && p.paper.strength > 0;
     const paper = paperOn ? this.paperTexture(p.paper!.type) : scan ? this.paperTexture('sketch') : null;
     gl.uniform1f(q.u.uPaperK, paper ? (paperOn ? Math.min(100, p.paper!.strength) : SCAN_PLAIN_GRAIN) / 100 : 0);
@@ -304,18 +305,19 @@ export class Compositor {
     const dust = scan?.dust ? this.bedTexture('dust', p) : null, tape = scan?.tape ? this.bedTexture('tape', p) : null;
     gl.uniform1f(q.u.uDustOn, dust ? 1 : 0);
     gl.uniform1f(q.u.uTapeOn, tape ? 1 : 0);
+    const blank = !dust || !tape ? this.blank() : null; // made first: making it binds on the active unit (0, rebound below)
     gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_2D, dust);
+    gl.bindTexture(gl.TEXTURE_2D, dust ?? blank);
     gl.uniform1i(q.u.uDust, 2);
     gl.activeTexture(gl.TEXTURE3);
-    gl.bindTexture(gl.TEXTURE_2D, tape);
+    gl.bindTexture(gl.TEXTURE_2D, tape ?? blank);
     gl.uniform1i(q.u.uTape, 3);
     gl.activeTexture(gl.TEXTURE0);
     if (paper) {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, paper);
       gl.uniform1i(q.u.uPaper, 1);
-      const [ox, oy] = scan ? scanGrainOffset(seed) : paperOffset(fi, p.paper!.moves);
+      const [ox, oy] = scan ? scanGrainOffset(seed) : paperOffset(bfi, p.paper!.moves);
       const k = paperScale(p.width, p.height);
       gl.uniform2f(q.u.uPaperOff, ox * k, oy * k);
       gl.uniform1f(q.u.uPaperSize, PAPER_TILE * k);
@@ -353,8 +355,7 @@ export class Compositor {
     for (const prog of this.boilProgs.values()) gl.deleteProgram(prog.prog);
     this.boilProgs.clear();
     if (this.paper) { gl.deleteTexture(this.paper.tex); this.paper = null; }
-    for (const b of this.bedTex.values()) gl.deleteTexture(b.tex);
-    this.bedTex.clear();
+    if (this.blankTex) { gl.deleteTexture(this.blankTex); this.blankTex = null; }
     gl.deleteProgram(this.layerProg.prog);
     gl.deleteProgram(this.quadProg.prog);
     gl.deleteVertexArray(this.vao);
@@ -365,8 +366,18 @@ export class Compositor {
 
   // ---- internals ----
 
-  /** The paper tile as a repeating, mipmapped texture (one kind kept at a time). */
   private bedTex = new Map<'dust' | 'tape', { key: string; tex: WebGLTexture }>();
+  private blankTex: WebGLTexture | null = null;
+  /** A 1x1 see-through texture, bound to the dust and tape units when they are off (a sampler should never see none). */
+  private blank(): WebGLTexture {
+    if (this.blankTex) return this.blankTex;
+    const gl = this.gl;
+    const tex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    this.blankTex = tex;
+    return tex;
+  }
   /** The dust-and-hair or tape picture for this drawing, made on first use. */
   private bedTexture(kind: 'dust' | 'tape', p: Project): WebGLTexture | null {
     const key = `${p.id}|${p.width}x${p.height}`;
@@ -388,6 +399,7 @@ export class Compositor {
     return tex;
   }
 
+  /** The paper tile as a repeating, mipmapped texture (one kind kept at a time). */
   private paperTexture(type: PaperType): WebGLTexture | null {
     if (this.paper?.type === type) return this.paper.tex;
     const gl = this.gl;
@@ -414,9 +426,14 @@ export class Compositor {
     return `${layer.id}#${i < 0 ? 'x' : i}`;
   }
 
+  /** Boil steps in one loop: the boil frames, times the slowest layer's factor. */
+  private static cycle(p: Project): number {
+    return Math.max(1, Math.floor(p.timing.frames)) * slowestBoil(p.layers);
+  }
+
   private frameIndex(frame: number): number {
-    const frames = Math.max(1, Math.floor(this.project!.timing.frames));
-    return ((Math.floor(frame) % frames) + frames) % frames;
+    const n = Compositor.cycle(this.project!);
+    return ((Math.floor(frame) % n) + n) % n;
   }
 
   /** Bytes of one composite including its mip chain. */
@@ -426,9 +443,9 @@ export class Compositor {
 
   /** Decide flipbook vs single composite for this project; allocate slots lazily, free extras. */
   private configureSlots(p: Project): void {
-    const frames = Math.max(1, Math.floor(p.timing.frames));
-    this.flipbook = frames * Compositor.compositeBytes(p.width, p.height) <= FLIPBOOK_BUDGET_BYTES;
-    const want = this.flipbook ? frames : 1;
+    const steps = Compositor.cycle(p);
+    this.flipbook = steps * Compositor.compositeBytes(p.width, p.height) <= FLIPBOOK_BUDGET_BYTES;
+    const want = this.flipbook ? steps : 1;
     while (this.slots.length > want) deleteTarget(this.gl, this.slots.pop()!.target);
   }
 
@@ -468,6 +485,8 @@ export class Compositor {
     this.celUse.clear();
     for (const tex of this.images.values()) gl.deleteTexture(tex);
     this.images.clear();
+    for (const b of this.bedTex.values()) gl.deleteTexture(b.tex);
+    this.bedTex.clear();
     for (const tex of this.spareTextures) gl.deleteTexture(tex);
     this.spareTextures = [];
     for (const s of this.slots) deleteTarget(gl, s.target);
@@ -643,9 +662,10 @@ export class Compositor {
     this.gl.scissor(b[0], b[1], b[2] - b[0], b[3] - b[1]);
   }
 
-  private drawLayer(layer: Layer, fi: number, frames: number, comp: Target): void {
+  private drawLayer(layer: Layer, step: number, frames: number, comp: Target): void {
     const gl = this.gl;
     const p = this.project!;
+    let fi = layer.kind === 'drawing' ? layerBoilFrame(step, layer.boilSpeed, frames) : step % frames;
     if (isPicture(layer)) {
       const tex = this.images.get(layer.asset) ?? (layer.kind === 'video' ? this.images.get(this.shownFrame.get(layer.id) ?? '') : undefined);
       const b = imageBounds(layer, p.width, p.height);
@@ -656,7 +676,6 @@ export class Compositor {
     }
     const st = this.layers.get(Compositor.stateKey(layer));
     if (!st) return;
-    if (layer.kind === 'drawing') fi = layerBoilFrame(fi, layer.boilSpeed);
     const baked = st.bake && st.bake.bounds ? st.bake : null;
     const texByKey = new Map<string, WebGLTexture>();
     for (const rt of st.textures.values()) texByKey.set(rt.key, rt.tex);

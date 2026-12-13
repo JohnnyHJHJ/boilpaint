@@ -46,3 +46,25 @@ describe('peeling masking tape', () => {
     expect(peelTape(p, p.layers[0].id, 0)).toBe(p);
   });
 });
+
+describe('peel review fixes', () => {
+  const erase = (id: string): Item => ({ id, kind: 'erase', size: 20, points: [5, 5, 6, 6], transform: I });
+  test('an eraser used after the tape keeps erasing what was under it', () => {
+    const p = proj([ink('under'), tape('t'), erase('hole'), ink('over')]);
+    const q = peelTape(p, p.layers[0].id, 0);
+    expect((q.layers[0] as DrawingLayer).items.map((i) => i.id)).toEqual(['under', 'hole']);
+  });
+  test('the peeled layer keeps the layer’s opacity and visibility', () => {
+    const p0 = proj([ink('under'), tape('t'), ink('over')]);
+    const p = { ...p0, layers: [{ ...(p0.layers[0] as DrawingLayer), opacity: 0.5 }] };
+    expect(peelTape(p, p.layers[0].id, 0).layers[1].opacity).toBe(0.5);
+  });
+  test('tape laid as a straight Shapes line peels too', () => {
+    const line: Item = { id: 's', kind: 'shape', shape: 'line', brush: 'masking', color: '#000', size: 30, opacity: 1, a: [0, 10], b: [90, 10], boil: { type: 'none', strength: 0 }, seed: 4, transform: I };
+    const p = proj([line, ink('over')]);
+    expect(hasTape(p, p.layers[0].id, 0)).toBe(true);
+    const items = (peelTape(p, p.layers[0].id, 0).layers[0] as DrawingLayer).items;
+    expect(items.map((i) => i.kind)).toEqual(['stroke', 'erase']);
+    expect((items[1] as EraseItem).points).toEqual([0, 10, 90, 10]);
+  });
+});

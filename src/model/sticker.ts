@@ -187,7 +187,8 @@ export function stickerKeyAt(p: Project, t: number): string {
 
 /** One loop of each animated sticker, in 24 fps video frames. Pure. */
 export function stickerLoops(p: Project): number[] {
-  return p.layers.flatMap((l) => (l.kind === 'sticker' && l.count > 1 ? [Math.max(1, Math.round((l.count * 24) / l.fps))] : []));
+  const restarts = (l: StickerLayer) => (p.anim?.count ?? 1) > 1 && (!!l.start || !!l.path); // its clock starts over each pass
+  return p.layers.flatMap((l) => (l.kind === 'sticker' && l.count > 1 && !restarts(l) ? [Math.max(1, Math.round((l.count * 24) / l.fps))] : []));
 }
 
 /** The sticker as a drawing of its own on a see-through background (for PNG / GIF export). */
@@ -221,7 +222,9 @@ export function updatePlaced(p: Project, library: Map<string, Sticker>): Project
 /** A drawn line made lighter for a sticker path: points at least 4 px apart, both ends kept, at most 1000 points. */
 export function thinPath(pts: number[]): number[] {
   const out = [pts[0], pts[1]];
-  const step = Math.max(4, Math.ceil(pts.length / 2 / 1000));
+  let len = 0;
+  for (let i = 2; i < pts.length; i += 2) len += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]);
+  const step = Math.max(4, len / 990);
   for (let i = 2; i < pts.length - 2; i += 2) {
     if (Math.hypot(pts[i] - out[out.length - 2], pts[i + 1] - out[out.length - 1]) >= step) out.push(pts[i], pts[i + 1]);
   }

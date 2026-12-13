@@ -2,7 +2,7 @@ import { expandStickers, stickerKeyAt } from '../model/sticker';
 import { GIFEncoder, applyPalette, quantize } from 'gifenc';
 import { animFrameAt, animOf, atFrame, exportLoopFrames, frameCount } from '../model/anim';
 import { videoAssetsAt } from '../model/video';
-import { boilFrameAt } from '../model/timing';
+import { boilFrameAt, slowestBoil } from '../model/timing';
 import { VIDEO_FPS, type Project } from '../model/types';
 import type { AssetCache } from '../render/brushes';
 import { ContextLostError, exportCompositor } from './mp4';
@@ -36,7 +36,7 @@ export function gifImages(p: Project): GifImage[] {
   const cs = (v: number) => Math.round((v * 100) / VIDEO_FPS);
   for (let v = 0; v <= loop; v++) {
     const cel = cels > 1 ? animFrameAt(v, anim) : 0;
-    const boil = boilFrameAt(v, p.timing);
+    const boil = boilFrameAt(v, p.timing, slowestBoil(p.layers));
     const sk = stickerKeyAt(p, v / VIDEO_FPS);
     const last = out[out.length - 1];
     if (v === loop || (v > start && (cel !== last?.cel || boil !== last?.boil || sk !== last?.sk))) {

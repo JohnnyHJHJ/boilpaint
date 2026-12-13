@@ -66,3 +66,17 @@ import { thinPath } from '../../src/model/sticker';
 test('thinPath keeps the ends and drops points closer than 4 px', () => {
   expect(thinPath([0, 0, 1, 0, 2, 0, 10, 0, 11, 0])).toEqual([0, 0, 10, 0, 11, 0]);
 });
+
+test('thinPath keeps a long line under 1000 points', () => {
+  const pts: number[] = [];
+  for (let i = 0; i < 5000; i++) pts.push(i * 3, Math.sin(i / 50) * 100);
+  expect(thinPath(pts).length / 2).toBeLessThanOrEqual(1000);
+});
+
+import { stickerLoops } from '../../src/model/sticker';
+test('a delayed or pathed sticker restarts each pass, so it does not lengthen exports', () => {
+  const p = scene({ start: 2 });
+  const s = p.layers.find((l) => l.id === 'S') as StickerLayer;
+  const anim = { ...p, layers: p.layers.map((l) => (l.id === 'S' ? { ...s, count: 7, fps: 12 as const } : l)) };
+  expect(stickerLoops(anim)).toEqual([]);
+});

@@ -39,7 +39,7 @@ function thumbnail(p: Project, l: Layer, assets: AssetCache): OffscreenCanvas | 
   const c = new OffscreenCanvas(w, h);
   const g = c.getContext('2d')!;
   if (l.kind === 'sticker') {
-    paintLayers(g, expandStickers({ ...p, layers: [l] }, 0), s, w, h, assets);
+    paintLayers(g, expandStickers({ ...p, layers: [{ ...l, start: undefined, path: undefined }] }, 0), s, w, h, assets);
   } else if (l.kind === 'drawing') {
     for (const it of l.items) drawItem(g, { ...it, transform: it.transform.map((v) => v * s) as typeof it.transform }, assets);
   } else {
@@ -252,7 +252,8 @@ export function buildLayersPanel(ctx: LayersCtx): { box: HTMLElement; refresh():
       extra.appendChild(row);
       if (l.path) {
         const path = l.path;
-        extra.appendChild(rangeRow('Takes (frames)', 2, Math.max(2, n), Math.min(Math.max(2, n), path.frames), String,
+        const most = Math.max(2, n - (l.start ?? 0));
+        extra.appendChild(rangeRow('Takes (frames)', 2, most, Math.min(most, path.frames), String,
           (v) => edit((q) => updateLayer(q, l.id, { path: { ...path, frames: v } }))));
       } else extra.appendChild(el('p', 'bp-note', 'Draw a line on the canvas: the sticker follows its shape, one step per frame, from where it is now.'));
       return;
