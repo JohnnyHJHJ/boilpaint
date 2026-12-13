@@ -653,6 +653,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     }));
     box.appendChild(el('div', 'bp-row-label bp-sub', 'Onion skin'));
     box.appendChild(chips(['off', 'on'], { off: 'Off', on: 'On' }, a.onion ? 'on' : 'off', (v) => setAnimSetting({ onion: v === 'on' })));
+    box.appendChild(el('div', 'bp-row-label bp-sub', 'At the last frame'));
+    box.appendChild(chips(['loop', 'pingpong'], { loop: 'Start over', pingpong: 'Play backwards (ping pong)' }, a.pingpong ? 'pingpong' : 'loop',
+      (v) => setAnimSetting({ pingpong: v === 'pingpong' })));
     box.appendChild(el('div', 'bp-row-label bp-sub', 'Speed (drawings per second)'));
     const labels = Object.fromEntries(ANIM_FPS.map((f) => [String(f), String(f)])) as Record<string, string>;
     box.appendChild(chips(ANIM_FPS.map(String), labels, String(a.fps), (v) => setAnimSetting({ fps: +v as typeof a.fps })));
@@ -2171,7 +2174,8 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
         // stutter otherwise: a frame's strokes are drawn and uploaded the moment it comes up).
         preparedFor = cur;
         const t0 = performance.now();
-        compositor.prepare(atFrame(full, (cur + 1) % frameCount(full)), deps.assets);
+        const a = animOf(full);
+        compositor.prepare(atFrame(full, animFrameAt((Math.floor(v / animHold(a)) + 1) * animHold(a), a)), deps.assets);
         prepareMs = performance.now() - t0;
       }
     }

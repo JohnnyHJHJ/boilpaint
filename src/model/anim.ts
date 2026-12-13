@@ -24,10 +24,17 @@ export function fitVideoFrames(frames: string[], n: number): string[] {
 /** Video frames (at 24 fps) each drawing is held for. */
 export const animHold = (a: Anim): number => Math.max(1, Math.round(VIDEO_FPS / a.fps));
 
+/** Drawings shown in one pass: n, or 2n-2 in ping pong (there and back, the ends shown once). */
+export function animSteps(a: Anim): number {
+  const n = Math.max(1, a.count);
+  return a.pingpong && n > 2 ? 2 * n - 2 : n;
+}
+
 /** Which animation frame shows at a given video frame. */
 export function animFrameAt(videoFrame: number, a: Anim): number {
   const n = Math.max(1, a.count);
-  return Math.floor(videoFrame / animHold(a)) % n;
+  const i = Math.floor(videoFrame / animHold(a)) % animSteps(a);
+  return i < n ? i : 2 * n - 2 - i;
 }
 
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
@@ -39,7 +46,7 @@ const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
  */
 export function exportLoopFrames(p: Project): number {
   const a = animOf(p);
-  const anim = a.count * animHold(a);
+  const anim = animSteps(a) * animHold(a);
   let n = a.count > 1 && anim > loopVideoFrames(p.timing) ? anim : projectLoopFrames(p);
   // Animated stickers loop on their own: cover whole loops of each, unless that runs past STICKER_LOOP_CAP.
   for (const s of stickerLoops(p)) {
@@ -69,7 +76,7 @@ export function projectLoopFrames(p: Project): number {
   const boil = loopVideoFrames(p.timing);
   const a = animOf(p);
   if (a.count <= 1) return boil;
-  const anim = a.count * animHold(a);
+  const anim = animSteps(a) * animHold(a);
   return (boil / gcd(boil, anim)) * anim;
 }
 
@@ -248,9 +255,10 @@ export function sanitizeAnim(p: Project): Project {
   const tags = Array.isArray(rawTags)
     ? Array.from({ length: count }, (_, i) => (TAGS.includes(rawTags[i] as FrameTag) ? (rawTags[i] as FrameTag) : null))
     : undefined;
+  const pingpong = raw?.pingpong === true;
   return {
     ...p,
-    anim: { count, fps, onion, ...(tags ? { tags } : {}) },
+    anim: { count, fps, onion, ...(tags ? { tags } : {}), ...(pingpong ? { pingpong } : {}) },
     layers: p.layers.map((l) => {
       if (isVideo(l)) { const frames = fitVideoFrames(l.frames, count); return { ...l, frames, asset: frames[0] }; }
       if (!isAnimated(l)) return l;

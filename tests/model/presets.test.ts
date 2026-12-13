@@ -12,3 +12,11 @@ test('closestPreset picks the preset nearest in shape', async () => {
   expect(closestPreset(640, 480).label).toBe('4:3');
   expect(closestPreset(3840, 2160).label).toBe('16:9');
 });
+
+test('Instagram post sizes are presets', async () => {
+  const { CANVAS_PRESETS } = await import('../../src/model/presets');
+  const sizes = CANVAS_PRESETS.map((p) => `${p.w}x${p.h}`);
+  expect(sizes).toContain('1080x1350'); // portrait post, 4:5
+  expect(sizes).toContain('1080x566'); // landscape post, 1.91:1
+  expect(CANVAS_PRESETS.find((p) => p.w === 1080 && p.h === 1350)!.label).toMatch(/Insta/);
+});
