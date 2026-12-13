@@ -38,7 +38,8 @@ export type DrawItem = Exclude<Item, EraseItem>;
  */
 /** How fast a layer boils next to the rest: half (each shape held twice as long), quarter, or still (it never moves). */
 export type BoilSpeed = 'half' | 'quarter' | 'still';
-export interface DrawingLayer { kind: 'drawing'; id: string; name: string; visible: boolean; opacity: number; items: Item[]; frames?: Item[][]; boilSpeed?: BoilSpeed }
+/** `shift`: render-only (never saved): a sticker piece on a path, drawn moved by this many canvas px. */
+export interface DrawingLayer { kind: 'drawing'; id: string; name: string; visible: boolean; opacity: number; items: Item[]; frames?: Item[][]; boilSpeed?: BoilSpeed; shift?: [number, number] }
 export interface ImageLayer { kind: 'image'; id: string; name: string; visible: boolean; opacity: number; asset: string; w: number; h: number; transform: Mat2D; boil: BoilSetting; posterize: number /* 0 = off, else 2..32 */ }
 /**
  * An imported video: one picture asset per animation frame (`frames` always has the animation's frame count; short

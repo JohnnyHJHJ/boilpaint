@@ -17,7 +17,7 @@ function scene(patch: Partial<StickerLayer>): Project {
   return { ...p, layers: p.layers.map((l) => (l.id === 'S' ? { ...l, ...patch } as StickerLayer : l)) };
 }
 const at = (p: Project, frame: number) => expandStickers(p, frame / 6).layers.filter((l) => l.id.startsWith('S:'));
-const x0 = (p: Project, frame: number) => ((at(p, frame)[0] as DrawingLayer).items[0].transform[4]);
+const x0 = (p: Project, frame: number) => { const l = at(p, frame)[0] as DrawingLayer; return l.items[0].transform[4] + (l.shift?.[0] ?? 0); };
 
 describe('sticker start frame', () => {
   test('hidden before its frame, shown from it', () => {
@@ -79,4 +79,43 @@ test('a delayed or pathed sticker restarts each pass, so it does not lengthen ex
   const s = p.layers.find((l) => l.id === 'S') as StickerLayer;
   const anim = { ...p, layers: p.layers.map((l) => (l.id === 'S' ? { ...s, count: 7, fps: 12 as const } : l)) };
   expect(stickerLoops(anim)).toEqual([]);
+});
+
+test('in ping pong a sticker goes back along its path as the drawings play backwards', () => {
+  const p0 = scene({ path: { pts: [0, 0, 50, 0], frames: 6 } });
+  const p = { ...p0, anim: { ...p0.anim!, pingpong: true } };
+  const placed = (p.layers.find((l) => l.id === 'S') as StickerLayer).transform[4];
+  // 6 drawings in ping pong: 0 1 2 3 4 5 4 3 2 1 — the 8th step shows drawing 3 again
+  expect(x0(p, 3) - placed).toBeCloseTo(30);
+  expect(x0(p, 7) - placed).toBeCloseTo(30);
+  expect(x0(p, 9) - placed).toBeCloseTo(10);
+});
+
+import { bakeShift } from '../../src/model/sticker';
+test('a moved sticker piece keeps its strokes (moved on the graphics chip); bakeShift moves them for CPU painting', () => {
+  const p = scene({ transform: [1, 0, 0, 1, 150, 150], path: { pts: [0, 0, 50, 0], frames: 2 } });
+  const still = at(p, 0)[0] as DrawingLayer, moved = at(p, 1)[0] as DrawingLayer;
+  expect(moved.items).toBe(still.items); // same strokes: no redraw
+  expect(moved.shift).toEqual([50, 0]);
+  const baked = bakeShift(moved);
+  expect(baked.shift).toBeUndefined();
+  expect(baked.items[0].transform[4]).toBeCloseTo(still.items[0].transform[4] + 50);
+});
+
+test('a sticker that starts off the canvas moves its strokes themselves (a moved texture would lose the part outside)', () => {
+  const p = scene({ transform: [1, 0, 0, 1, -80, 150], path: { pts: [0, 0, 300, 0], frames: 2 } });
+  const moved = at(p, 1)[0] as DrawingLayer, still = at(p, 0)[0] as DrawingLayer;
+  expect(moved.shift).toBeUndefined();
+  expect(moved.items[0].transform[4]).toBeCloseTo(still.items[0].transform[4] + 300);
+  expect(at(p, 1)[0]).toBe(moved); // the same step gives the same objects (nothing is rebuilt)
+});
+
+test('bakeShift gives the same moved copy every time', () => {
+  const moved = at(scene({ transform: [1, 0, 0, 1, 150, 150], path: { pts: [0, 0, 50, 0], frames: 2 } }), 1)[0] as DrawingLayer;
+  expect(bakeShift(moved)).toBe(bakeShift(moved));
+});
+
+test('path steps are whole pixels', () => {
+  const l = at(scene({ transform: [1, 0, 0, 1, 150, 150], path: { pts: [0, 0, 33.3, 10.7], frames: 4 } }), 1)[0] as DrawingLayer;
+  expect(l.shift!.every((v) => Number.isInteger(v))).toBe(true);
 });
