@@ -85,6 +85,11 @@ interface LayerState {
   /** Every run of the layer, bottom first; the first `bake.keys.length` are drawn from the bake. */
   runs: LayerRun[];
   bake: Bake | null;
+  /** The item list and boil frame count it was last built from (an unchanged cel needs no rebuild). */
+  items?: Item[];
+  frames?: number;
+  /** A cached cel not on show keeps only its GPU textures (its CPU rasters are dropped to fit more cels). */
+  slim?: boolean;
 }
 
 const unionBox = (a: Box | null, b: Box | null): Box | null =>
@@ -93,6 +98,7 @@ const unionBox = (a: Box | null, b: Box | null): Box | null =>
 interface Slot { target: Target; frame: number; mips: boolean }
 
 const IDENT3 = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+const NO_BOIL: BoilSetting = { type: 'none', strength: 0 };
 
 function mat3Of(m: Mat2D): Float32Array {
   return new Float32Array([m[0], m[1], 0, m[2], m[3], 0, m[4], m[5], 1]);
@@ -181,10 +187,11 @@ export class Compositor {
       if (layer.frames) { animated.set(layer.id, layer.frames.length); this.celUse.set(key, ++this.useClock); }
       let st = this.layers.get(key);
       if (!st) { st = { raster: new RunRaster(p.width, p.height), textures: new Map(), runs: [], bake: null }; this.layers.set(key, st); }
-      this.updateLayer(st, layer.items, frames, assets);
+      if (!Compositor.upToDate(st, layer.items, frames)) this.updateLayer(st, layer.items, frames, assets);
     }
-    // Other frames of animated layers stay cached (most recently shown first) while they fit CEL_CACHE_BYTES.
-    const keepCels = Math.max(2, Math.floor(CEL_CACHE_BYTES / (p.width * p.height * 8)));
+    // Other frames of animated layers stay cached (most recently shown first), as GPU textures only, while they fit
+    // CEL_CACHE_BYTES (at least 2).
+    const texBytes = p.width * p.height * 4;
     const spare: string[] = [];
     for (const key of this.layers.keys()) {
       if (liveLayers.has(key)) continue;
@@ -192,7 +199,15 @@ export class Compositor {
       if (cel !== undefined && +cel < (animated.get(id) ?? 0)) spare.push(key);
     }
     spare.sort((a, b) => (this.celUse.get(b) ?? 0) - (this.celUse.get(a) ?? 0));
-    const keep = new Set(spare.slice(0, keepCels));
+    const keep = new Set<string>();
+    let bytes = 0;
+    for (const key of spare) {
+      const st = this.layers.get(key)!;
+      bytes += Math.max(1, st.textures.size + (st.bake?.targets.length ?? 0)) * texBytes;
+      if (keep.size >= 2 && bytes > CEL_CACHE_BYTES) break;
+      keep.add(key);
+      if (!st.slim) { st.raster.clear(); st.slim = true; }
+    }
     for (const [key, st] of this.layers) {
       if (liveLayers.has(key) || keep.has(key)) continue;
       this.freeLayer(st);
@@ -219,7 +234,7 @@ export class Compositor {
         this.celUse.set(key, ++this.useClock);
         let st = this.layers.get(key);
         if (!st) { st = { raster: new RunRaster(p.width, p.height), textures: new Map(), runs: [], bake: null }; this.layers.set(key, st); }
-        this.updateLayer(st, layer.items, frames, assets);
+        if (!Compositor.upToDate(st, layer.items, frames)) this.updateLayer(st, layer.items, frames, assets);
       }
     } finally {
       this.project = shown;
@@ -510,6 +525,11 @@ export class Compositor {
   }
 
   /** Rasterizes and uploads a drawing layer's live runs, and bakes its oldest runs when it is over the run budget. */
+  /** A slimmed cel built from these same items needs nothing: its textures already show them. */
+  private static upToDate(st: LayerState, items: Item[], frames: number): boolean {
+    return !!st.slim && st.items === items && st.frames === frames;
+  }
+
   private updateLayer(st: LayerState, items: Item[], frames: number, assets: AssetCache): void {
     const gl = this.gl;
     const p = this.project!;
@@ -557,6 +577,9 @@ export class Compositor {
     else if (!st.bake || plan.from < plan.count) this.bake(st, next.slice(0, plan.count), plan.from, frames, assets);
 
     st.runs = next;
+    st.items = items;
+    st.frames = frames;
+    st.slim = false;
     st.raster.prune(liveKeys);
     for (const [canvas, rt] of st.textures) if (!liveCanvases.has(canvas)) { this.freeTexture(rt.tex); st.textures.delete(canvas); }
   }
@@ -676,10 +699,15 @@ export class Compositor {
     }
     const st = this.layers.get(Compositor.stateKey(layer));
     if (!st) return;
-    const baked = st.bake && st.bake.bounds ? st.bake : null;
+    // A sticker piece on a path is drawn moved (its textures stay as drawn, so a new step costs no redraw).
+    const [dx, dy] = layer.kind === 'drawing' && layer.shift ? layer.shift : [0, 0];
+    const moved = dx !== 0 || dy !== 0;
+    const at = (b: Box | null): Box | null => (!b || !moved ? b : clampBox(b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy, p.width, p.height));
+    const inv = moved ? new Float32Array([1, 0, 0, 0, 1, 0, -dx, -dy, 1]) : IDENT3;
+    const baked = st.bake && at(st.bake.bounds) ? st.bake : null;
     const texByKey = new Map<string, WebGLTexture>();
     for (const rt of st.textures.values()) texByKey.set(rt.key, rt.tex);
-    const runs = st.runs.slice(st.bake ? st.bake.keys.length : 0).filter((r) => r.bounds && texByKey.has(r.key));
+    const runs = st.runs.slice(st.bake ? st.bake.keys.length : 0).filter((r) => at(r.bounds) && texByKey.has(r.key));
     const passes = runs.length + (baked ? 1 : 0);
     if (passes === 0) return;
     // "Over" is associative, so an opaque layer (or a single pass) can go straight into the composite.
@@ -687,7 +715,7 @@ export class Compositor {
     let union: Box | null = null;
     if (!direct) {
       this.layerTarget ??= createTarget(gl, comp.w, comp.h);
-      union = runs.reduce<Box | null>((u, r) => unionBox(u, r.bounds), baked ? baked.bounds : null);
+      union = runs.reduce<Box | null>((u, r) => unionBox(u, at(r.bounds)), baked ? at(baked.bounds) : null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.layerTarget.fbo);
       this.scissor(union!);
       gl.clearColor(0, 0, 0, 0);
@@ -696,17 +724,21 @@ export class Compositor {
     const runOpacity = direct ? layer.opacity : 1;
     if (baked) {
       // The baked runs, already boiled for this frame: a straight copy, under the live runs.
-      this.scissor(baked.bounds!);
-      const lp = this.layerProg;
-      gl.useProgram(lp.prog);
-      gl.bindTexture(gl.TEXTURE_2D, baked.targets[fi % baked.targets.length].tex);
-      gl.uniform1i(lp.u.uTex, 0);
-      gl.uniform1f(lp.u.uOpacity, runOpacity);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      this.scissor(at(baked.bounds)!);
+      const bakeTex = baked.targets[fi % baked.targets.length].tex;
+      if (moved) this.boilPass(bakeTex, NO_BOIL, fi, frames, 0, runOpacity, inv, p.width, p.height, 0);
+      else {
+        const lp = this.layerProg;
+        gl.useProgram(lp.prog);
+        gl.bindTexture(gl.TEXTURE_2D, bakeTex);
+        gl.uniform1i(lp.u.uTex, 0);
+        gl.uniform1f(lp.u.uOpacity, runOpacity);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
     }
     for (const r of runs) {
-      this.scissor(r.bounds!);
-      this.boilPass(texByKey.get(r.key)!, r.run.boil, fi, frames, r.hash, runOpacity, IDENT3, p.width, p.height, 0, r.run.blend);
+      this.scissor(at(r.bounds)!);
+      this.boilPass(texByKey.get(r.key)!, r.run.boil, fi, frames, r.hash, runOpacity, inv, p.width, p.height, 0, r.run.blend);
     }
     if (!direct) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, comp.fbo);

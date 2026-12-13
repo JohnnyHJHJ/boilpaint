@@ -1,7 +1,7 @@
-import { expandStickers } from '../model/sticker';
+import { bakeShift, expandStickers } from '../model/sticker';
 import { paperScale, paperTile } from '../render/paper';
 import { atFrame } from '../model/anim';
-import { isPicture, type Mat2D, type Project } from '../model/types';
+import { isPicture, type Item, type Mat2D, type Project } from '../model/types';
 import { mergeLayout } from '../model/merge';
 import { drawOp } from '../render/torn';
 import type { AssetCache } from '../render/brushes';
@@ -65,9 +65,15 @@ export async function makeThumb(p: Project, assets: AssetCache): Promise<Blob | 
 }
 
 /** Draws a frame view's layers small onto g (k = thumbnail scale). Pictures not loaded yet are left out. */
+/** Small pictures of single layers, by item list (or moved sticker piece), for frame pictures. */
+const layerPics = new WeakMap<object, { k: number; c: OffscreenCanvas }>();
+/** Two-tone pieces whose middle blends with what is under it (they must be painted straight onto the picture). */
+const blends = (items: Item[]): boolean => items.some((it) => (it.kind === 'stroke' || it.kind === 'shape') && !!it.inside && it.inside.blend !== 'normal');
+
 export function paintLayers(g: OffscreenCanvasRenderingContext2D, view: Project, k: number, w: number, h: number, assets: AssetCache): void {
   let layerCanvas: OffscreenCanvas | null = null;
-  for (const l of view.layers) {
+  for (const l0 of view.layers) {
+    const l = bakeShift(l0); // a sticker piece on a path
     if (!l.visible || l.opacity <= 0 || l.kind === 'sticker') continue; // stickers come expanded
     if (isPicture(l)) {
       const bmp = assets.get(l.asset);
@@ -81,7 +87,23 @@ export function paintLayers(g: OffscreenCanvasRenderingContext2D, view: Project,
       continue;
     }
     if (l.items.length === 0) continue;
+    // Layers that look the same on many frames (a still background, a sticker's frame) are painted once per size and
+    // kept, so each frame's picture only paints what changes. Two-tone blends must reach the layers below: not kept.
+    const keepKey: object | null = blends(l.items) ? null : l0.kind === 'drawing' && l0.shift ? l0 : l.items;
+    const kept = keepKey ? layerPics.get(keepKey) : undefined;
+    if (kept && kept.k === k && kept.c.width === w && kept.c.height === h) {
+      g.save(); g.globalAlpha = l.opacity; g.drawImage(kept.c, 0, 0); g.restore();
+      continue;
+    }
     const ops = mergeLayout(l.items.map((it) => ({ ...it, transform: scaled(it.transform, k) })));
+    if (keepKey) {
+      const c = new OffscreenCanvas(w, h);
+      const cg = c.getContext('2d')!;
+      for (const op of ops) drawOp(cg, op, assets);
+      layerPics.set(keepKey, { k, c });
+      g.save(); g.globalAlpha = l.opacity; g.drawImage(c, 0, 0); g.restore();
+      continue;
+    }
     // Straight onto the picture (so a two-tone blend reaches the layers below, as on the canvas) only when nothing in
     // the layer cuts: an eraser or an effect fill drawn there would cut the layers below and the paper too.
     const cuts = l.items.some((it) => it.kind === 'erase' || (it.kind === 'fill' && it.effect));

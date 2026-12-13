@@ -35,7 +35,7 @@ export function makeSticker(p: Project, id: string, rev: number): Sticker | null
   const keep = (l: Layer): l is StickerPart => l.visible && (l.kind === 'drawing' || l.kind === 'image');
   const views = Array.from({ length: n }, (_, f) => {
     const layers = own.map((l) => (l.kind === 'drawing' && l.frames ? { ...l, items: l.frames[f % ownAnim] ?? [] } : l));
-    return expandStickers({ ...p, layers }, f / fps).layers.filter(keep);
+    return expandStickers({ ...p, layers }, f / fps).layers.filter(keep).map(bakeShift);
   });
   const base = views[0];
   if (base.length > MAX_STICKER_PARTS) return null;
@@ -111,9 +111,11 @@ function moment(p: Project, l: StickerLayer, t: number): { show: boolean; local:
   if ((!l.start && !l.path) || !a || n <= 1) return { show: true, local: t, step: 0 };
   const hold = animHold(a), v = Math.floor(t * 24 + 1e-6);
   const start = Math.min(l.start ?? 0, n - 1);
-  if (animFrameAt(v, a) < start) return { show: false, local: 0, step: 0 };
+  const cel = animFrameAt(v, a);
+  if (cel < start) return { show: false, local: 0, step: 0 };
   const k = Math.max(0, (Math.floor(v / hold) % animSteps(a)) - start);
-  return { show: true, local: (k * hold + (v % hold)) / 24, step: k };
+  // Its own animation keeps going; along the path it follows the drawing shown, so in ping pong it comes back.
+  return { show: true, local: (k * hold + (v % hold)) / 24, step: cel - start };
 }
 
 /** How far a sticker on `path` has moved `step` drawings in: evenly along the line by length, then it stays at the end. */
@@ -134,28 +136,30 @@ export function pathOffset(path: StickerPath, step: number): [number, number] {
   return [0, 0];
 }
 
-// Moved copies, cached by what they were made from, so a sticker on the same step is the same objects every time.
-const movedItems = new WeakMap<Item[], Map<string, Item[]>>();
-const movedFrames = new WeakMap<Item[][], Map<string, Item[][]>>();
+// Moved pieces, cached per piece list and offset, so a sticker on the same step is the same objects every time.
+// Drawing pieces only get a `shift` (the renderer moves them on the graphics chip, so their strokes aren't redrawn);
+// pictures get a moved transform (their texture is per picture, so that costs nothing).
 const movedParts = new WeakMap<Layer[], Map<string, Layer[]>>();
 const shift = (m: Mat2D, dx: number, dy: number): Mat2D => [m[0], m[1], m[2], m[3], m[4] + dx, m[5] + dy];
-function cached<K extends object, V>(map: WeakMap<K, Map<string, V>>, k: K, key: string, make: () => V): V {
-  let m = map.get(k);
-  if (!m) { m = new Map(); map.set(k, m); }
-  let v = m.get(key);
-  if (!v) { v = make(); m.set(key, v); }
-  return v;
-}
 function moveParts(parts: Layer[], dx: number, dy: number): Layer[] {
   const key = `${dx},${dy}`;
-  const items = (list: Item[]) => cached(movedItems, list, key, () => list.map((it) => ({ ...it, transform: shift(it.transform, dx, dy) })));
-  return cached(movedParts, parts, key, () => parts.map((l): Layer => {
-    if (l.kind === 'image') return { ...l, transform: shift(l.transform, dx, dy) };
-    if (l.kind !== 'drawing') return l;
-    if (!l.frames) return { ...l, items: items(l.items) };
-    const frames = cached(movedFrames, l.frames, key, () => l.frames!.map(items));
-    return { ...l, frames, items: items(l.items) };
-  }));
+  let m = movedParts.get(parts);
+  if (!m) { m = new Map(); movedParts.set(parts, m); }
+  let hit = m.get(key);
+  if (!hit) {
+    hit = parts.map((l): Layer => (l.kind === 'image' ? { ...l, transform: shift(l.transform, dx, dy) } : l.kind === 'drawing' ? { ...l, shift: [dx, dy] } : l));
+    m.set(key, hit);
+  }
+  return hit;
+}
+
+/** A drawing layer with its render-only shift put into its items (for painting it on the CPU or keeping it). */
+export function bakeShift<T extends Layer>(l: T): T {
+  if (l.kind !== 'drawing' || !l.shift) return l;
+  const [dx, dy] = l.shift;
+  const move = (items: Item[]) => items.map((it) => ({ ...it, transform: shift(it.transform, dx, dy) }));
+  const { shift: _s, ...rest } = l;
+  return { ...rest, items: move(l.items), ...(l.frames ? { frames: l.frames.map(move) } : {}) } as T;
 }
 
 /** The plain layers a sticker shows `t` seconds in (none before its start drawing). */

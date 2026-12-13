@@ -278,7 +278,7 @@ export function frameSig(p: Project, f: number): unknown[] {
   const v = expandStickers(atFrame(p, f), f / animOf(p).fps);
   for (const l of v.layers) {
     sig.push(l.visible, l.opacity);
-    if (l.kind === 'drawing') sig.push(l.items);
+    if (l.kind === 'drawing') sig.push(l.items, l.shift?.[0], l.shift?.[1]);
     else if (l.kind === 'sticker') sig.push(l);
     else sig.push(l.asset, l.transform, l.w, l.h);
   }
