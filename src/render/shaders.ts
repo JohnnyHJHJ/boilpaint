@@ -44,6 +44,10 @@ uniform vec4 uSheet;
 uniform float uSheetOn;
 uniform float uEdge;
 uniform vec3 uBed;
+uniform sampler2D uDust; // dust and hairs on the glass (fixed; over everything)
+uniform float uDustOn;
+uniform sampler2D uTape; // tape on the sheet's corners (moves with the sheet)
+uniform float uTapeOn;
 in vec2 vUV;
 out vec4 outColor;
 void main() {
@@ -63,6 +67,7 @@ void main() {
       bed *= mix(0.72, 1.0, smoothstep(0.0, uEdge, dist));
     }
     outColor = vec4(bed, 1.0);
+    if (uDustOn > 0.5) { vec4 d = texture(uDust, vUV); outColor.rgb = outColor.rgb * (1.0 - d.a) + d.rgb; }
     return;
   }
   vec4 c = texture(uTex, src / uCanvasSize);
@@ -82,6 +87,8 @@ void main() {
     col = lift + col * (1.0 - lift);
     c.rgb = clamp(col, 0.0, 1.0) * c.a;
   }
+  if (uTapeOn > 0.5) { vec4 tp = texture(uTape, src / uCanvasSize); c = tp + c * (1.0 - tp.a); }
+  if (uDustOn > 0.5) { vec4 d = texture(uDust, vUV); c = d + c * (1.0 - d.a); }
   outColor = c;
 }`;
 

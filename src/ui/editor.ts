@@ -876,6 +876,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       box.appendChild(row);
       box.appendChild(el('div', 'bp-row-label bp-sub', 'Sheet edge'));
       box.appendChild(chips(['off', 'on'], { off: 'Off', on: 'On' }, scan.edge ? 'on' : 'off', (v) => setScanCfg({ ...full.scan!, edge: v === 'on' })));
+      box.appendChild(el('div', 'bp-row-label bp-sub', 'Dust and a hair on the glass'));
+      box.appendChild(chips(['off', 'on'], { off: 'Off', on: 'On' }, scan.dust ? 'on' : 'off', (v) => setScanCfg({ ...full.scan!, dust: v === 'on' })));
+      box.appendChild(el('div', 'bp-row-label bp-sub', 'Tape on the corners'));
+      box.appendChild(chips(['off', 'on'], { off: 'Off', on: 'On' }, scan.tape ? 'on' : 'off', (v) => setScanCfg({ ...full.scan!, tape: v === 'on' })));
       box.appendChild(el('p', 'bp-note', 'Each frame gets its own sheet. The shift and tilt show when playing and in exports.'));
     }
     return box;

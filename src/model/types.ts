@@ -70,7 +70,7 @@ export type PaperType = 'sketch' | 'watercolor' | 'canvas' | 'kraft' | 'newsprin
 /** A paper texture over the whole drawing. strength 0..100; `moves`: it shifts each boil frame, like re-shot paper. */
 export interface Paper { type: PaperType; strength: number; moves: boolean }
 /** Print & scan: each animation frame looks printed, drawn on and rescanned. strength 0..100; `edge`: show the sheet's edge. */
-export interface Scan { strength: number; edge: boolean }
+export interface Scan { strength: number; edge: boolean; dust?: boolean; tape?: boolean }
 export interface Project { id: string; name: string; width: number; height: number; background: string; timing: Timing; layers: Layer[]; activeLayerId: string; createdAt: number; updatedAt: number; anim?: Anim; paper?: Paper; scan?: Scan }
 export const IDENTITY: Mat2D = [1, 0, 0, 1, 0, 0];
 export const VIDEO_FPS = 24;

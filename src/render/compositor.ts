@@ -15,7 +15,8 @@ import { RunRaster, runCacheKey, type Box } from './raster';
 import { BOIL, BOIL_TYPES, FULLSCREEN_VS, LAYER_FS, MAX_STRENGTH, QUAD_FS, QUAD_VS, boilFragment, effectPad } from './shaders';
 import type { View } from './view';
 import { PAPER_TILE, paperOffset, paperScale, paperTile } from './paper';
-import { scanGrainOffset, scanOn, sheetPose, sheetSeed } from '../model/scan';
+import { idSeed, scanGrainOffset, scanOn, sheetPose, sheetSeed } from '../model/scan';
+import { dustCanvas, tapeCanvas } from './scanbed';
 
 /** Grain strength Print & scan uses when the drawing's paper is Plain. */
 const SCAN_PLAIN_GRAIN = 35;
@@ -132,7 +133,7 @@ export class Compositor {
     const gl = (this.gl = getGL(canvas));
     for (const t of BOIL_TYPES) this.boilProgs.set(t, createProgram(gl, FULLSCREEN_VS, boilFragment(t), BOIL_UNIFORMS));
     this.layerProg = createProgram(gl, FULLSCREEN_VS, LAYER_FS, ['uTex', 'uOpacity']);
-    this.quadProg = createProgram(gl, QUAD_VS, QUAD_FS, ['uTex', 'uCanvasSize', 'uToClip', 'uPaper', 'uPaperK', 'uPaperOff', 'uPaperSize', 'uScanK', 'uSheet', 'uSheetOn', 'uEdge', 'uBed']);
+    this.quadProg = createProgram(gl, QUAD_VS, QUAD_FS, ['uTex', 'uCanvasSize', 'uToClip', 'uPaper', 'uPaperK', 'uPaperOff', 'uPaperSize', 'uScanK', 'uSheet', 'uSheetOn', 'uEdge', 'uBed', 'uDust', 'uDustOn', 'uTape', 'uTapeOn']);
     this.vao = gl.createVertexArray()!;
   }
 
@@ -299,6 +300,17 @@ export class Compositor {
       const bg = cssColorPremultiplied(p.background);
       gl.uniform3f(q.u.uBed, bg[0] * 0.88, bg[1] * 0.88, bg[2] * 0.88);
     }
+    // Dust, hairs and tape: pictures made once per drawing and size (they stay put from frame to frame).
+    const dust = scan?.dust ? this.bedTexture('dust', p) : null, tape = scan?.tape ? this.bedTexture('tape', p) : null;
+    gl.uniform1f(q.u.uDustOn, dust ? 1 : 0);
+    gl.uniform1f(q.u.uTapeOn, tape ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, dust);
+    gl.uniform1i(q.u.uDust, 2);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, tape);
+    gl.uniform1i(q.u.uTape, 3);
+    gl.activeTexture(gl.TEXTURE0);
     if (paper) {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, paper);
@@ -341,6 +353,8 @@ export class Compositor {
     for (const prog of this.boilProgs.values()) gl.deleteProgram(prog.prog);
     this.boilProgs.clear();
     if (this.paper) { gl.deleteTexture(this.paper.tex); this.paper = null; }
+    for (const b of this.bedTex.values()) gl.deleteTexture(b.tex);
+    this.bedTex.clear();
     gl.deleteProgram(this.layerProg.prog);
     gl.deleteProgram(this.quadProg.prog);
     gl.deleteVertexArray(this.vao);
@@ -352,6 +366,28 @@ export class Compositor {
   // ---- internals ----
 
   /** The paper tile as a repeating, mipmapped texture (one kind kept at a time). */
+  private bedTex = new Map<'dust' | 'tape', { key: string; tex: WebGLTexture }>();
+  /** The dust-and-hair or tape picture for this drawing, made on first use. */
+  private bedTexture(kind: 'dust' | 'tape', p: Project): WebGLTexture | null {
+    const key = `${p.id}|${p.width}x${p.height}`;
+    const hit = this.bedTex.get(kind);
+    if (hit?.key === key) return hit.tex;
+    const gl = this.gl;
+    if (hit) { gl.deleteTexture(hit.tex); this.bedTex.delete(kind); }
+    let pic: OffscreenCanvas;
+    try { pic = (kind === 'dust' ? dustCanvas : tapeCanvas)(idSeed(p.id), p.width, p.height); } catch { return null; }
+    const tex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pic);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    this.bedTex.set(kind, { key, tex });
+    return tex;
+  }
+
   private paperTexture(type: PaperType): WebGLTexture | null {
     if (this.paper?.type === type) return this.paper.tex;
     const gl = this.gl;

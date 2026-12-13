@@ -80,7 +80,9 @@ export function sanitizeProject(x: unknown): Project | null {
     ? { type: pp.type as PaperType, strength: isNum(pp.strength) ? Math.max(0, Math.min(100, Math.round(pp.strength))) : 60, moves: pp.moves === true }
     : undefined;
   const sc = isObj(x.scan) ? x.scan : null;
-  const scan = sc && isNum(sc.strength) ? { strength: Math.max(0, Math.min(100, Math.round(sc.strength))), edge: sc.edge === true } : undefined;
+  const scan = sc && isNum(sc.strength)
+    ? { strength: Math.max(0, Math.min(100, Math.round(sc.strength))), edge: sc.edge === true, ...(sc.dust === true ? { dust: true } : {}), ...(sc.tape === true ? { tape: true } : {}) }
+    : undefined;
   return sanitizeAnim({
     ...(x as unknown as Project), layers: layers.map(sanitizeLayerExtras), timing: { hold, frames }, activeLayerId, paper, scan,
     createdAt: isNum(x.createdAt) ? x.createdAt : now, updatedAt: isNum(x.updatedAt) ? x.updatedAt : now,
