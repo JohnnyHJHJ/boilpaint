@@ -523,6 +523,10 @@ const MIXED_MEDIA_ICONS = {
   staple: line(`<path d="M5 15V9h14v6" fill="none" stroke-width="2.4"/><path d="M5 9h14" stroke="${STEEL}" stroke-width="1.2"/>`),
   // a brown coffee ring stain
   coffee: line(`<circle cx="12" cy="12" r="7.5" fill="#f3e3cc" stroke="#8a5a2b" stroke-width="2"/><path d="M6.5 9a7 7 0 0 1 6-4" stroke="#8a5a2b" stroke-width="1" opacity=".5"/><circle cx="20.5" cy="18" r="1" fill="#8a5a2b" stroke="none"/>`),
+  // a beige roll-off strip of masking tape
+  masking: line(`<path d="M3.5 13.5l1.2-1.6-.9-1.4L5 9l11.5-5.5 1.2 1.6.9-.2.4 1.8 1.5 1.2-.7 1.4L8 15.5l-1.4-.5-1 1.3z" fill="#e6d7a8" stroke="#a8925a"/>`),
+  // a watercolor blot with a cauliflower bloom inside
+  bloom: line(`<path d="M4 15c0-5 4-10 9-10s7 4 7 8-4 7-9 7-7-1-7-5z" fill="${SKY}" stroke="${BLUE}"/><path d="M10 10.5c1-1.5 2.5-1 3 0 1.4-.6 2.4.6 2 1.8 1 .8.4 2.4-.9 2.3-.6 1.2-2.3 1.2-2.8 0-1.3.3-2.2-1-1.5-2 -.7-.8-.4-1.9.2-2.1z" fill="${WHITE}" fill-opacity=".7" stroke="${BLUE}" stroke-width="1"/>`),
   torn: line(`<path d="M5 6l3 1 2-1.5 3 1.2 2.5-1 3.5 1.3-.8 3 1 2.5-1 3 .7 3-3 .7-2.5-1-3 1.2-2-1-3 .8.6-3-1-2.5 1-3z" fill="none" stroke-width="2.6"/><path d="M8.5 9.5h7v5h-7z" stroke="none" fill="none"/>`),
   torn2: line(`<path d="M5 6l3 1 2-1.5 3 1.2 2.5-1 3.5 1.3-.8 3 1 2.5-1 3 .7 3-3 .7-2.5-1-3 1.2-2-1-3 .8.6-3-1-2.5 1-3z" fill="#f3e3cc" stroke-width="2.6"/>`),
 };

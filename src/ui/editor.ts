@@ -1,4 +1,4 @@
-import { canPlaceSticker, expandStickers, placeSticker, stickerFrame, type Sticker } from '../model/sticker';
+import { canPlaceSticker, expandStickers, placeSticker, stickerFrame, stickerKeyAt, thinPath, type Sticker } from '../model/sticker';
 import { stickerFor } from '../storage/db';
 import { loadStickerAssets, openStickerLibrary, saveDrawingAsSticker, stickerSaveMessage } from './stickers';
 import { GestureTracker } from '../input/gestures';
@@ -9,7 +9,7 @@ import { History, assetsInUse } from '../model/history';
 import { mul, pointsBox } from '../model/geometry';
 import { addImageLayer, appendItem, getLayer, moveLayer, newId, removeItems, updateLayer } from '../model/project';
 import { lassoSelect, transformItems } from '../model/select';
-import { boilFrameAt } from '../model/timing';
+import { boilFrameAt, slowestBoil } from '../model/timing';
 import {
   ANIM_FPS, MAX_ANIM_FRAMES, animFrameAt, animHold, animOf, atFrame, copyFrame, deleteFrame, frameCount, frameSig, frameTag, insertFrame, insertFrameAt,
   isAnimated, moveFrame, pasteFrame, setFrameTag, type FrameClip,
@@ -20,6 +20,7 @@ import { effectDepth, isLassoPaper, LASSO_LOOKS, LASSO_NOTES, LASSO_PAPER, lasso
 import { openVideoImport } from './import-video';
 import { isVideoFile } from '../model/video-sampling';
 import { setScan } from '../model/scan';
+import { hasTape, peelTape } from '../model/peel';
 import {
   IDENTITY, isPlaced, type BrushId, type PaperType, type DrawingLayer, type DrawItem, type EraseItem, type FillEffect, type ImageLayer, type FillItem, type Item, type Mat2D, type Project, type ShapeItem, type StrokeItem, type Timing,
   type StickerLayer,
@@ -99,6 +100,7 @@ type Live =
   | { kind: 'shape'; item: ShapeItem }
   | { kind: 'pick' }
   | { kind: 'lassofill'; points: number[] }
+  | { kind: 'path'; id: string; points: number[] }
   | { kind: 'filltap'; x: number; y: number }
   | { kind: 'lasso' }
   | { kind: 'seldrag' };
@@ -134,6 +136,12 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let hiddenIds: string[] | null = null; // items drawn by the selection overlay instead of GL
   let imagePreview: { layerId: string; m: Mat2D } | null = null;
   let live: Live | null = null;
+  let pathFor: string | null = null; // a sticker waiting for its path: the next line drawn is the path
+  let peelBtn: HTMLButtonElement | null = null; // shows while the layer you're on has masking tape on this frame
+  /** Shows "Peel tape" when there is masking tape on the layer and frame you're on (not while playing). */
+  function syncPeel(): void {
+    if (peelBtn) peelBtn.hidden = playing || !hasTape(full, p.activeLayerId, cur);
+  }
   let view: View = { scale: 1, tx: 0, ty: 0, rotation: 0 };
   let dpr = window.devicePixelRatio || 1;
   let dirty = true, overlayDirty = true, lastBf = -1, raf = 0, closed = false, filling = false, dismissPress = false;
@@ -283,7 +291,19 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     leave: () => setAnimView(false),
   });
 
-  shell.append(stage, stepper, top, rail.root, palette.root, frameBar, timeline.root, bar, toast, unfocusBtn, showTopBtn);
+  peelBtn = el('button', 'bp-peel', 'Peel tape');
+  peelBtn.type = 'button';
+  peelBtn.title = 'Peel the masking tape off: the paint over it lifts away with it';
+  peelBtn.addEventListener('click', () => {
+    if (!hasTape(full, p.activeLayerId, cur)) return;
+    endSelection(true);
+    const next = peelTape(full, p.activeLayerId, cur);
+    if (next.layers.length > MAX_LAYERS) { say(`Peeling needs a new layer: layer limit reached (${MAX_LAYERS})`); return; }
+    commitFull(next);
+    say('Tape peeled');
+  });
+  syncPeel();
+  shell.append(stage, stepper, peelBtn, top, rail.root, palette.root, frameBar, timeline.root, bar, toast, unfocusBtn, showTopBtn);
   shell.classList.toggle('bp-animview', animView);
   shell.style.setProperty('--bp-ui', String(uiScale / 100));
   shell.classList.toggle('bp-notop', topHidden);
@@ -378,6 +398,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   let refreshPopLayers: (() => void) | null = null;
   const refreshLayers = () => { refreshPopLayers?.(); studio?.refreshLayers(); };
   function changed(): void {
+    syncPeel();
     preparedFor = -1; // an edit while playing: build the next drawing again
     deps.onChange(full);
     onion = null;
@@ -416,7 +437,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     let next: Project = same ? r : { ...r, timing: { ...full.timing } };
     next = { ...next, paper: full.paper, scan: full.scan }; // paper and Print & scan are settings too
     const a = animOf(full);
-    if (next.anim || full.anim) next = setAnim(next, { fps: undoFps(r, full), onion: a.onion }); // an import's fps change undoes with it
+    if (next.anim || full.anim) next = setAnim(next, { fps: undoFps(r, full), onion: a.onion, pingpong: a.pingpong }); // an import's fps change undoes with it
     full = next;
     cur = Math.min(cur, frameCount(full) - 1);
     p = atFrame(full, cur);
@@ -436,7 +457,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     overlayDirty = true;
     pushGL();
     refreshFrames();
-    if (!fromPlayback) { syncSelect(); refreshLayers(); }
+    if (!fromPlayback) { syncSelect(); refreshLayers(); syncPeel(); }
   }
   /** Seconds into the animation: where animated stickers are in their own loops. */
   function stickerClock(): number {
@@ -444,9 +465,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   }
   /** Which frame each animated sticker shows at t ('' with none), so playback re-sends only when one changes. */
   function stickerKey(t: number): string {
-    let k = '';
-    for (const l of full.layers) if (l.kind === 'sticker' && l.count > 1) k += `${stickerFrame(l, t)},`;
-    return k;
+    return stickerKeyAt(full, t);
   }
   const canPlay = () => frameCount(full) >= 2 || full.layers.some((l) => l.kind === 'sticker' && l.count > 1);
   function startPlay(): void {
@@ -459,6 +478,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     playV0 = cur * animHold(animOf(full));
     overlayDirty = true;
     refreshFrames();
+    syncPeel();
   }
   function stopPlay(): void {
     if (!playing) return;
@@ -469,6 +489,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     syncSelect(); // a picture or sticker gets its move box back
     refreshFrames();
     refreshLayers();
+    syncPeel();
   }
   /** `onlyLayer`: the ⧉ buttons' setting (copy just the layer you're on); Duplicate always copies everything. */
   function addFrame(copy: boolean, onlyLayer = false): void {
@@ -653,6 +674,9 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     }));
     box.appendChild(el('div', 'bp-row-label bp-sub', 'Onion skin'));
     box.appendChild(chips(['off', 'on'], { off: 'Off', on: 'On' }, a.onion ? 'on' : 'off', (v) => setAnimSetting({ onion: v === 'on' })));
+    box.appendChild(el('div', 'bp-row-label bp-sub', 'At the last frame'));
+    box.appendChild(chips(['loop', 'pingpong'], { loop: 'Start over', pingpong: 'Play backwards (ping pong)' }, a.pingpong ? 'pingpong' : 'loop',
+      (v) => setAnimSetting({ pingpong: v === 'pingpong' })));
     box.appendChild(el('div', 'bp-row-label bp-sub', 'Speed (drawings per second)'));
     const labels = Object.fromEntries(ANIM_FPS.map((f) => [String(f), String(f)])) as Record<string, string>;
     box.appendChild(chips(ANIM_FPS.map(String), labels, String(a.fps), (v) => setAnimSetting({ fps: +v as typeof a.fps })));
@@ -873,6 +897,10 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       box.appendChild(row);
       box.appendChild(el('div', 'bp-row-label bp-sub', 'Sheet edge'));
       box.appendChild(chips(['off', 'on'], { off: 'Off', on: 'On' }, scan.edge ? 'on' : 'off', (v) => setScanCfg({ ...full.scan!, edge: v === 'on' })));
+      box.appendChild(el('div', 'bp-row-label bp-sub', 'Dust and a hair on the glass'));
+      box.appendChild(chips(['off', 'on'], { off: 'Off', on: 'On' }, scan.dust ? 'on' : 'off', (v) => setScanCfg({ ...full.scan!, dust: v === 'on' })));
+      box.appendChild(el('div', 'bp-row-label bp-sub', 'Tape on the corners'));
+      box.appendChild(chips(['off', 'on'], { off: 'Off', on: 'On' }, scan.tape ? 'on' : 'off', (v) => setScanCfg({ ...full.scan!, tape: v === 'on' })));
       box.appendChild(el('p', 'bp-note', 'Each frame gets its own sheet. The shift and tilt show when playing and in exports.'));
     }
     return box;
@@ -898,6 +926,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
   // ---------- tools ----------
   /** `keepSaved`: a return to the brush in use (after the eraser, say) keeps a saved brush on. */
   function setTool(t: ToolId, keepSaved = !isBrush(tool)): void {
+    pathFor = null; // picking a tool cancels a sticker path that wasn't drawn yet
     if (tool === 'select' && t !== 'select') endSelection(true);
     if (isBrush(t)) lastBrush = t;
     if (activeSaved && (lastBrush !== activeSaved.brush || (isBrush(t) && !keepSaved))) leaveSaved();
@@ -1174,6 +1203,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     popover, assets: deps.assets, project: () => p, commit: commitProject,
     activate: (id) => { if (id !== p.activeLayerId) { endSelection(true); full = { ...full, activeLayerId: id }; p = atFrame(full, cur); changed(); } },
     setAnimated: (id, on) => commitFull(setAnimated(full, id, on, cur)),
+    drawPath: (id) => { pathFor = id; popover.close(); say('Draw the path on the canvas'); },
   };
 
   // ---------- studio layout ----------
@@ -1535,6 +1565,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     // A press that dismissed a popover: a tap only dismisses, a real drag still draws (see onStrokeEnd).
     dismissPress = performance.now() - popover.dismissedAt < 100;
     popover.close();
+    if (pathFor) { live = { kind: 'path', id: pathFor, points: [r2(x), r2(y)] }; pathFor = null; overlayDirty = true; return; }
     if (tool === 'select') { startSelectPress(x, y); overlayDirty = true; return; }
     const drawing = route === 'erase' || isBrush(tool) || tool === 'shape' || tool === 'fill' || tool === 'lasso';
     if (drawing && !activeDrawingLayer() && !(route === 'erase' && activeImageLayer())) {
@@ -1648,7 +1679,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       sel.dragTo(points[n - 2], points[n - 1]);
     } else if (live.kind === 'lasso') {
       sel.lassoTo(points);
-    } else if (live.kind === 'lassofill') {
+    } else if (live.kind === 'lassofill' || live.kind === 'path') {
       for (let i = 0; i < n; i++) live.points.push(r2(points[i]));
     }
     overlayDirty = true;
@@ -1665,6 +1696,14 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     if (l.kind === 'filltap') { void fillAt(l.x, l.y); return; }
     if (l.kind === 'lassofill') {
       if (l.points.length >= 6 && !isTapPoints(l.points)) void lassoFill(l.points);
+      return;
+    }
+    if (l.kind === 'path') {
+      const s = getLayer(full, l.id);
+      if (s?.kind !== 'sticker' || l.points.length < 4 || isTapPoints(l.points)) { say('No path: draw a line'); return; }
+      const pts = thinPath(l.points);
+      const frames = s.path?.frames ?? Math.max(2, frameCount(full) - (s.start ?? 0));
+      commitFull(updateLayer(full, l.id, { path: { pts, frames } }));
       return;
     }
     if (l.kind === 'seldrag') { sel.endDrag(); if (sel.isImage && sel.pending) { sel.commit(); syncSelect(); } return; }
@@ -1769,7 +1808,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const effect = lassoLook === 'fill' ? undefined : lassoLook;
     const depth = effectDepth(p.width, p.height);
     // A torn edge wanders in and out of the loop you drew.
-    const loop = effect === 'torn' ? roughenLoop(pts, depth * 0.5, randomSeed()) : pts;
+    const loop = effect === 'torn' || effect === 'collage' ? roughenLoop(pts, depth * 0.5, randomSeed()) : pts;
     try {
       const mc = new OffscreenCanvas(box.w, box.h);
       const g = mc.getContext('2d')!;
@@ -1842,6 +1881,19 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
       for (const e of eraseQueue) drawItem(ctx, { ...e.look, transform: t }, deps.assets); // cuts still being made
     }
     if (live?.kind === 'lassofill') drawLassoFill(ctx, live.points);
+    const pathLine = live?.kind === 'path' ? live.points : (() => { const a = getLayer(p, p.activeLayerId); return a?.kind === 'sticker' && !playing ? a.path?.pts : undefined; })();
+    if (pathLine && pathLine.length >= 4) {
+      ctx.save();
+      ctx.setTransform(...viewMatrix(view));
+      ctx.beginPath();
+      ctx.moveTo(pathLine[0], pathLine[1]);
+      for (let i = 2; i < pathLine.length; i += 2) ctx.lineTo(pathLine[i], pathLine[i + 1]);
+      ctx.setLineDash([8 / view.scale, 6 / view.scale]);
+      ctx.lineWidth = 2.5 / view.scale;
+      ctx.strokeStyle = 'rgba(40, 120, 220, 0.85)';
+      ctx.stroke();
+      ctx.restore();
+    }
     if ((live?.kind === 'pick' || fingerHold.picking) && pickPos) drawLoupe(ctx, pickPos);
     if (sizing) drawSizeRing(ctx, null, settings[sizing.key].size, true);
     else if (!live && hoverAt) {
@@ -1860,7 +1912,7 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
     const k = Math.min(1, 1024 / Math.max(l.w, l.h));
     const W = Math.max(1, Math.round(l.w * k)), H = Math.max(1, Math.round(l.h * k));
     const canvas = new OffscreenCanvas(W, H);
-    const one: StickerLayer = { ...l, transform: [W / l.w, 0, 0, H / l.h, 0, 0] };
+    const one: StickerLayer = { ...l, start: undefined, path: undefined, transform: [W / l.w, 0, 0, H / l.h, 0, 0] };
     paintLayers(canvas.getContext('2d')!, expandStickers({ ...p, layers: [one] }, stickerClock()), 1, W, H, deps.assets);
     ghost = { layer: l, frame, canvas };
     return canvas;
@@ -2171,11 +2223,12 @@ export function openEditor(root: HTMLElement, project: Project, deps: EditorDeps
         // stutter otherwise: a frame's strokes are drawn and uploaded the moment it comes up).
         preparedFor = cur;
         const t0 = performance.now();
-        compositor.prepare(atFrame(full, (cur + 1) % frameCount(full)), deps.assets);
+        const a = animOf(full);
+        compositor.prepare(atFrame(full, animFrameAt((Math.floor(v / animHold(a)) + 1) * animHold(a), a)), deps.assets);
         prepareMs = performance.now() - t0;
       }
     }
-    const bf = boilFrameAt(Math.floor((now * 24) / 1000), p.timing);
+    const bf = boilFrameAt(Math.floor((now * 24) / 1000), p.timing, slowestBoil(p.layers));
     if (glLost || exporting) {
       // nothing to draw with (lost), or nothing to draw (suspended for the export): the canvas keeps its last frame
     } else if (dirty || bf !== lastBf) {

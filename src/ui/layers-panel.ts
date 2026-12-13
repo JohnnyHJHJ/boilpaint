@@ -19,6 +19,8 @@ export interface LayersCtx {
   activate(id: string): void;
   /** Animate a drawing layer (its drawing goes on every frame) or make it still (it keeps the frame shown). */
   setAnimated(id: string, on: boolean): void;
+  /** The next line drawn on the canvas becomes this sticker's path (not ink). */
+  drawPath(id: string): void;
 }
 
 const THUMB = 44;
@@ -37,7 +39,7 @@ function thumbnail(p: Project, l: Layer, assets: AssetCache): OffscreenCanvas | 
   const c = new OffscreenCanvas(w, h);
   const g = c.getContext('2d')!;
   if (l.kind === 'sticker') {
-    paintLayers(g, expandStickers({ ...p, layers: [l] }, 0), s, w, h, assets);
+    paintLayers(g, expandStickers({ ...p, layers: [{ ...l, start: undefined, path: undefined }] }, 0), s, w, h, assets);
   } else if (l.kind === 'drawing') {
     for (const it of l.items) drawItem(g, { ...it, transform: it.transform.map((v) => v * s) as typeof it.transform }, assets);
   } else {
@@ -218,11 +220,42 @@ export function buildLayersPanel(ctx: LayersCtx): { box: HTMLElement; refresh():
   function renderExtra(p: Project): void {
     extra.replaceChildren();
     const l = getLayer(p, p.activeLayerId);
+    if (l?.kind === 'drawing') {
+      extra.appendChild(el('div', 'bp-row-label bp-sub', 'Boil speed'));
+      const speeds = { same: 'Same', half: 'Half', quarter: 'Quarter', still: 'Still' };
+      extra.appendChild(chips<keyof typeof speeds>(['same', 'half', 'quarter', 'still'], speeds, l.boilSpeed ?? 'same',
+        (v) => edit((q) => updateLayer(q, l.id, { boilSpeed: v === 'same' ? undefined : v }))));
+    }
     if (l?.kind === 'drawing' && frameCount(p) > 1) {
       extra.appendChild(el('div', 'bp-row-label bp-sub', 'Frames'));
       const labels = { still: 'Same on every frame', anim: 'Animated' };
       extra.appendChild(chips<'still' | 'anim'>(['still', 'anim'], labels, isAnimated(l) ? 'anim' : 'still', (v) => ctx.setAnimated(l.id, v === 'anim')));
       if (isAnimated(l)) extra.appendChild(el('p', 'bp-note', 'Making it the same on every frame keeps only the frame you see.'));
+      return;
+    }
+    if (l?.kind === 'drawing') return;
+    if (l?.kind === 'sticker') {
+      const n = frameCount(p);
+      if (n < 2) { extra.appendChild(el('p', 'bp-note', 'Add frames to make this sticker appear later or move along a path.')); return; }
+      extra.appendChild(rangeRow('Appears on frame', 1, n, Math.min(n, (l.start ?? 0) + 1), String,
+        (v) => edit((q) => updateLayer(q, l.id, { start: v > 1 ? v - 1 : undefined }))));
+      extra.appendChild(el('div', 'bp-row-label bp-sub', 'Path'));
+      const row = el('div', 'bp-lay-actions');
+      const draw = button('Draw the line it moves along', l.path ? '✎ New path' : '✎ Draw a path');
+      draw.addEventListener('click', () => ctx.drawPath(l.id));
+      row.appendChild(draw);
+      if (l.path) {
+        const off = button('Stop moving along the path', 'Remove path');
+        off.addEventListener('click', () => edit((q) => updateLayer(q, l.id, { path: undefined })));
+        row.appendChild(off);
+      }
+      extra.appendChild(row);
+      if (l.path) {
+        const path = l.path;
+        const most = Math.max(2, n - (l.start ?? 0));
+        extra.appendChild(rangeRow('Takes (frames)', 2, most, Math.min(most, path.frames), String,
+          (v) => edit((q) => updateLayer(q, l.id, { path: { ...path, frames: v } }))));
+      } else extra.appendChild(el('p', 'bp-note', 'Draw a line on the canvas: the sticker follows its shape, one step per frame, from where it is now.'));
       return;
     }
     if (!l || !isPicture(l)) return;

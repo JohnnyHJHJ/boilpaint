@@ -3,7 +3,7 @@ import { newId } from '../model/project';
 import { referencedAssets } from '../model/assets';
 import { ANIM_FPS, MAX_ANIM_FRAMES, sanitizeAnim } from '../model/anim';
 import { DEFAULT_TIMING } from '../model/timing';
-import type { AnimFps, PaperType, Project } from '../model/types';
+import type { AnimFps, Layer, PaperType, Project, StickerLayer } from '../model/types';
 import { PAPER_TYPES } from '../render/paper';
 
 const NOT_BOIL = 'Not a Boilpaint file';
@@ -47,6 +47,24 @@ function validLayer(l: unknown): boolean {
   return false;
 }
 
+/** Optional per-layer settings that don't make a layer unreadable: kept when valid, dropped when not. */
+function sanitizeLayerExtras(l: Layer): Layer {
+  if (l.kind === 'drawing') {
+    const { boilSpeed, ...rest } = l;
+    return ['half', 'quarter', 'still'].includes(boilSpeed as string) ? l : rest;
+  }
+  if (l.kind !== 'sticker') return l;
+  const { start, path, ...rest } = l as StickerLayer & { start?: unknown; path?: unknown };
+  const out: StickerLayer = rest;
+  if (Number.isInteger(start) && (start as number) > 0 && (start as number) < MAX_ANIM_FRAMES) out.start = start as number;
+  const q = isObj(path) ? path : null;
+  if (q && Array.isArray(q.pts) && q.pts.length >= 4 && q.pts.length % 2 === 0 && q.pts.length <= 4000 && q.pts.every(isNum)
+    && Number.isInteger(q.frames) && (q.frames as number) >= 2 && (q.frames as number) <= MAX_ANIM_FRAMES) {
+    out.path = { pts: q.pts as number[], frames: q.frames as number };
+  }
+  return out;
+}
+
 /** Checks the shape of an untrusted project and fills safe defaults for timing / activeLayerId. */
 export function sanitizeProject(x: unknown): Project | null {
   if (!isObj(x) || !isSize(x.width) || !isSize(x.height) || typeof x.name !== 'string' || typeof x.background !== 'string') return null;
@@ -62,9 +80,11 @@ export function sanitizeProject(x: unknown): Project | null {
     ? { type: pp.type as PaperType, strength: isNum(pp.strength) ? Math.max(0, Math.min(100, Math.round(pp.strength))) : 60, moves: pp.moves === true }
     : undefined;
   const sc = isObj(x.scan) ? x.scan : null;
-  const scan = sc && isNum(sc.strength) ? { strength: Math.max(0, Math.min(100, Math.round(sc.strength))), edge: sc.edge === true } : undefined;
+  const scan = sc && isNum(sc.strength)
+    ? { strength: Math.max(0, Math.min(100, Math.round(sc.strength))), edge: sc.edge === true, ...(sc.dust === true ? { dust: true } : {}), ...(sc.tape === true ? { tape: true } : {}) }
+    : undefined;
   return sanitizeAnim({
-    ...(x as unknown as Project), timing: { hold, frames }, activeLayerId, paper, scan,
+    ...(x as unknown as Project), layers: layers.map(sanitizeLayerExtras), timing: { hold, frames }, activeLayerId, paper, scan,
     createdAt: isNum(x.createdAt) ? x.createdAt : now, updatedAt: isNum(x.updatedAt) ? x.updatedAt : now,
   });
 }

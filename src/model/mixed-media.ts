@@ -4,11 +4,11 @@ import { IDENTITY, type BoilSetting, type BrushId, type FillEffect, type FillIte
 
 /** The lasso's looks, in menu order: a flat fill, then the mixed-media effects. */
 export type LassoLook = 'fill' | FillEffect | 'tornline' | 'torntwo';
-export const FILL_EFFECTS: LassoLook[] = ['fill', 'raise', 'press', 'torn', 'cut', 'crumple', 'stamp', 'scribble'];
+export const FILL_EFFECTS: LassoLook[] = ['fill', 'raise', 'press', 'torn', 'cut', 'collage', 'crumple', 'stamp', 'scribble'];
 /** The lasso menu: the fills and effects, then the torn paper brushes as pieces. */
 export const LASSO_LOOKS: LassoLook[] = [...FILL_EFFECTS, 'tornline', 'torntwo'];
 export const LASSO_LABELS: Record<LassoLook, string> = {
-  fill: 'Fill', raise: 'Raise', press: 'Press in', torn: 'Torn piece', cut: 'Cut paper', crumple: 'Crumple', stamp: 'Rubber stamp', scribble: 'Scribble',
+  fill: 'Fill', raise: 'Raise', press: 'Press in', torn: 'Torn piece', cut: 'Cut paper', collage: 'Collage scrap', crumple: 'Crumple', stamp: 'Rubber stamp', scribble: 'Scribble',
   tornline: 'Torn outline', torntwo: 'Torn two-tone',
 };
 export const LASSO_NOTES: Record<LassoLook, string> = {
@@ -17,6 +17,7 @@ export const LASSO_NOTES: Record<LassoLook, string> = {
   press: 'Draw a loop: whatever is inside is pressed into the page',
   torn: 'Draw a loop: a torn piece of paper in your color is stuck on',
   cut: 'Draw a loop: a scissor-cut piece of paper in your color is stuck on',
+  collage: 'Draw a loop: a torn scrap of printed paper (newspaper, ledger, graph or sheet music, picked at random) printed in your color is stuck on',
   crumple: 'Draw a loop: whatever is inside gets creased, like paper scrunched up and smoothed flat',
   stamp: 'Draw a loop: it prints in your color like a rubber stamp, patchy and uneven',
   scribble: 'Draw a loop: the inside fills with loose pencil hatching in your color',
@@ -49,7 +50,7 @@ export function effectDepth(w: number, h: number): number {
 
 /** Canvas px a fill can paint beyond its mask box (raised and torn pieces cast a shadow). Pure. */
 export function fillSpill(it: FillItem): number {
-  if (it.effect !== 'raise' && it.effect !== 'torn' && it.effect !== 'cut') return 1;
+  if (it.effect !== 'raise' && it.effect !== 'torn' && it.effect !== 'cut' && it.effect !== 'collage') return 1;
   const t = it.transform;
   const sc = Math.max(Math.hypot(t[0], t[1]), Math.hypot(t[2], t[3]));
   return Math.ceil(3 * (it.depth ?? 8) * sc) + 1;
@@ -158,6 +159,7 @@ export function pointAtDistance(pts: number[], dist: number): [number, number] {
 export function strokeSpill(brush: BrushId, size: number, pts: number[]): number {
   switch (brush) {
     case 'halftone': case 'riso': case 'watercolor': case 'photocopy': return Math.ceil(size * 0.3);
+    case 'bloom': return Math.ceil(size * 0.75); // the bleed is wider than the line, and softened
     case 'charcoal': return Math.ceil(size * 0.6);
     case 'fold': return Math.ceil(size * 0.5);
     case 'staple': return size;

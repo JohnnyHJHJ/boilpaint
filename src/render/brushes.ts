@@ -1,5 +1,5 @@
 import { mulberry32 } from '../model/rng';
-import { drawMixedBrush, drawMixedFill } from './mixed';
+import { drawMixedBrush, drawMixedFill, drawTapeCut } from './mixed';
 import { drawTorn, isTorn } from './torn';
 import type { BrushId, FillItem, Item, Mat2D } from '../model/types';
 
@@ -560,7 +560,8 @@ export function drawItem(ctx: OffscreenCanvasRenderingContext2D, it: Item, asset
       ctx.globalAlpha = 1;
       ctx.strokeStyle = '#000';
       ctx.fillStyle = '#000';
-      strokePath(ctx, it.points, it.size, true);
+      if (it.tape !== undefined) drawTapeCut(ctx, it.points, it.size, it.tape); // a peeled masking tape strip
+      else strokePath(ctx, it.points, it.size, true);
       break;
   }
   ctx.restore();

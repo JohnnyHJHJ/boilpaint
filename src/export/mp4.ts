@@ -3,7 +3,7 @@ import { BufferTarget, CanvasSource, Mp4OutputFormat, Output, Quality, canEncode
 import { evenSize } from '../model/presets';
 import { animFrameAt, animHold, animOf, atFrame, exportLoopFrames, frameCount } from '../model/anim';
 import { videoAssetsAt } from '../model/video';
-import { boilFrameAt, roundExportLength } from '../model/timing';
+import { boilFrameAt, roundExportLength, slowestBoil } from '../model/timing';
 import { VIDEO_FPS, type Project } from '../model/types';
 import type { AssetCache } from '../render/brushes';
 import { Compositor } from '../render/compositor';
@@ -86,7 +86,8 @@ export async function exportMp4(p: Project, assets: AssetCache, seconds: number,
   onProgress: (f: number) => void, signal: AbortSignal): Promise<Blob> {
   if (signal.aborted) throw abortError();
   const plan = planExport(p, seconds);
-  const frames = Math.max(1, Math.floor(p.timing.frames));
+  const frames = Math.max(1, Math.floor(p.timing.frames)) * slowestBoil(p.layers);
+  const slow = slowestBoil(p.layers);
   const anim = animOf(p), cels = frameCount(p);
   const keep = frameCacheSize(frames * cels, p.width, p.height);
   const bitmaps = new Map<string, ImageBitmap>(); // animation frame × boil frame × sticker frames -> render, least recently used first
@@ -112,7 +113,7 @@ export async function exportMp4(p: Project, assets: AssetCache, seconds: number,
     let lastYield = performance.now();
     for (let f = 0; f < plan.frames; f++) {
       if (signal.aborted) throw abortError();
-      const bf = boilFrameAt(f, p.timing);
+      const bf = boilFrameAt(f, p.timing, slow);
       const cel = cels > 1 ? animFrameAt(f, anim) : 0;
       const t = f / VIDEO_FPS, sk = stickerKeyAt(p, t);
       const key = `${cel}|${bf}|${sk}`;

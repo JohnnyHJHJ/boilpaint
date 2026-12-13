@@ -4,6 +4,8 @@ export const CANVAS_PRESETS: { label: string; w: number; h: number }[] = [
   { label: '4:3', w: 1440, h: 1080 },
   { label: '3:4', w: 1080, h: 1440 },
   { label: '1:1', w: 1080, h: 1080 },
+  { label: '4:5 Insta', w: 1080, h: 1350 }, // Instagram's tallest post
+  { label: '1.91:1 Insta', w: 1080, h: 566 }, // Instagram's widest post
 ];
 
 const clamp = (v: number) => Math.min(4096, Math.max(16, Math.round(v)));

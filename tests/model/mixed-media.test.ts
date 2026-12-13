@@ -69,8 +69,8 @@ describe('more mixed media', () => {
     expect(pointAtDistance(pts, 15)).toEqual([10, 5]);
     expect(pointAtDistance(pts, 99)).toEqual([10, 10]);
   });
-  test('the lasso has all eight looks', () => {
-    expect(FILL_EFFECTS).toEqual(['fill', 'raise', 'press', 'torn', 'cut', 'crumple', 'stamp', 'scribble']);
+  test('the lasso has all nine looks', () => {
+    expect(FILL_EFFECTS).toEqual(['fill', 'raise', 'press', 'torn', 'cut', 'collage', 'crumple', 'stamp', 'scribble']);
   });
   test('brushes that paint past their width say how far', () => {
     expect(strokeSpill('pen', 20, [0, 0, 5, 5])).toBe(0);

@@ -22,7 +22,7 @@ export type AllSettings = Record<SettingsKey, BrushSettings>;
 /** Everyday drawing brushes, then the paper, print, paint and found-object ones. */
 export const DRAWING_BRUSHES: BrushId[] = ['pencil', 'pen', 'marker', 'crayon', 'spray', 'pixel'];
 export const MIXED_BRUSHES: BrushId[] = [
-  'halftone', 'riso', 'photocopy', 'linocut', 'gouache', 'watercolor', 'charcoal', 'glitter', 'tape', 'fold', 'stitch', 'staple', 'coffee', 'torn', 'torn2',
+  'halftone', 'riso', 'photocopy', 'linocut', 'gouache', 'watercolor', 'charcoal', 'glitter', 'tape', 'fold', 'stitch', 'staple', 'coffee', 'torn', 'torn2', 'masking', 'bloom',
 ];
 export const BRUSHES: BrushId[] = [...DRAWING_BRUSHES, ...MIXED_BRUSHES];
 export type BrushGroup = 'drawing' | 'mixed';
@@ -34,7 +34,7 @@ export function rememberedBrush(v: unknown, g: BrushGroup): BrushId {
   return brushesIn(g).includes(v as BrushId) ? (v as BrushId) : g === 'drawing' ? 'pen' : 'halftone';
 }
 /** Brushes that place one thing (pen pressure would do nothing). */
-export const NO_PRESSURE_BRUSHES: BrushId[] = ['tape', 'stitch', 'staple', 'coffee', 'fold', 'gouache', 'torn', 'torn2'];
+export const NO_PRESSURE_BRUSHES: BrushId[] = ['tape', 'stitch', 'staple', 'coffee', 'fold', 'gouache', 'torn', 'torn2', 'masking'];
 /** What the rail shows: one slot for all brushes (it wears the current brush), then the other tools. */
 export type RailSlot = 'brush' | 'eraser' | 'fill' | 'lasso' | 'eyedropper' | 'shape';
 export const RAIL_SLOTS: RailSlot[] = ['brush', 'eraser', 'fill', 'lasso', 'eyedropper', 'shape'];
@@ -48,7 +48,7 @@ const LABELS: Record<ToolId, string> = {
   pencil: 'Pencil', pen: 'Pen', marker: 'Marker', crayon: 'Crayon', spray: 'Spray', pixel: 'Pixel', halftone: 'Halftone', tape: 'Tape',
   fold: 'Fold line', riso: 'Risograph', linocut: 'Linocut', photocopy: 'Photocopy', gouache: 'Gouache', watercolor: 'Watercolor',
   charcoal: 'Charcoal', glitter: 'Glitter', stitch: 'Stitch', staple: 'Staple', coffee: 'Coffee ring',
-  torn: 'Torn outline', torn2: 'Torn two-tone',
+  torn: 'Torn outline', torn2: 'Torn two-tone', masking: 'Masking tape', bloom: 'Wet watercolor',
   eraser: 'Eraser', fill: 'Fill', lasso: 'Lasso', eyedropper: 'Eyedropper', shape: 'Shapes', select: 'Select',
 };
 
@@ -78,6 +78,8 @@ export const DEFAULT_SETTINGS: AllSettings = {
   coffee: { size: 120, opacity: 1, boil: { type: 'boil', strength: 20 }, pSize: 0, pOpacity: 0, merge: false },
   torn: { size: 40, opacity: 1, boil: { type: 'boil', strength: 30 }, pSize: 0, pOpacity: 0, merge: false },
   torn2: { size: 40, opacity: 1, boil: { type: 'boil', strength: 30 }, pSize: 0, pOpacity: 0, merge: false, inside: { ...DEFAULT_INSIDE } },
+  masking: { size: 36, opacity: 1, boil: { type: 'none', strength: 0 }, pSize: 0, pOpacity: 0, merge: false },
+  bloom: { size: 44, opacity: 0.8, boil: { type: 'boil', strength: 30 }, pSize: 40, pOpacity: 30, merge: false },
   eraser: { size: 30, opacity: 1, boil: { type: 'none', strength: 0 }, pSize: 0, pOpacity: 0, merge: false },
   // a big shape's edge needs a wider wobble than a line to show it boils
   fill: { size: 1, opacity: 1, boil: { type: 'boil', strength: 150 }, pSize: 0, pOpacity: 0, merge: false },
@@ -313,7 +315,7 @@ export function lassoPreview(look: LassoLook, all: AllSettings, color: string, c
   }
   const mask = new OffscreenCanvas(c.width, c.height);
   const mg = mask.getContext('2d')!;
-  const pts = look === 'torn' ? roughenLoop(loop, 2 * dpr, 7) : loop;
+  const pts = look === 'torn' || look === 'collage' ? roughenLoop(loop, 2 * dpr, 7) : loop;
   mg.beginPath();
   mg.moveTo(pts[0], pts[1]);
   for (let i = 2; i + 1 < pts.length; i += 2) mg.lineTo(pts[i], pts[i + 1]);
