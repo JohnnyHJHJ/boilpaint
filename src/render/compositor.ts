@@ -81,7 +81,8 @@ interface LayerRun { run: Run; key: string; hash: number; bounds: Box | null }
 interface Bake { keys: string[]; frames: number; targets: Target[]; bounds: Box | null }
 interface LayerState {
   raster: RunRaster;
-  textures: Map<OffscreenCanvas, RunTex>;
+  /** By the run's canvas (or, once its canvas is dropped, by a token of its own). */
+  textures: Map<object, RunTex>;
   /** Every run of the layer, bottom first; the first `bake.keys.length` are drawn from the bake. */
   runs: LayerRun[];
   bake: Bake | null;
@@ -90,6 +91,8 @@ interface LayerState {
   frames?: number;
   /** A cached cel not on show keeps only its GPU textures (its CPU rasters are dropped to fit more cels). */
   slim?: boolean;
+  /** A fill's picture was still loading when it was built (so it is built again, not skipped, until it is not). */
+  missing?: boolean;
 }
 
 const unionBox = (a: Box | null, b: Box | null): Box | null =>
@@ -206,7 +209,12 @@ export class Compositor {
       bytes += Math.max(1, st.textures.size + (st.bake?.targets.length ?? 0)) * texBytes;
       if (keep.size >= 2 && bytes > CEL_CACHE_BYTES) break;
       keep.add(key);
-      if (!st.slim) { st.raster.clear(); st.slim = true; }
+      if (!st.slim) {
+        // Drop the canvases (the textures keep the picture): re-key each texture by a token so nothing holds them.
+        st.raster.clear();
+        st.textures = new Map([...st.textures.values()].map((rt) => [{}, rt]));
+        st.slim = true;
+      }
     }
     for (const [key, st] of this.layers) {
       if (liveLayers.has(key) || keep.has(key)) continue;
@@ -524,12 +532,15 @@ export class Compositor {
     st.bake = null;
   }
 
-  /** Rasterizes and uploads a drawing layer's live runs, and bakes its oldest runs when it is over the run budget. */
   /** A slimmed cel built from these same items needs nothing: its textures already show them. */
   private static upToDate(st: LayerState, items: Item[], frames: number): boolean {
-    return !!st.slim && st.items === items && st.frames === frames;
+    return !!st.slim && !st.missing && st.items === items && st.frames === frames;
   }
 
+  /**
+   * Rasterizes and uploads a drawing layer's live runs, and bakes its oldest runs when it is over the run budget.
+   * A run unchanged since a slimmed build keeps its texture as is (its canvas was dropped; nothing is redrawn).
+   */
   private updateLayer(st: LayerState, items: Item[], frames: number, assets: AssetCache): void {
     const gl = this.gl;
     const p = this.project!;
@@ -539,7 +550,9 @@ export class Compositor {
     const plan = planBake(st.bake, keyed.map((r) => r.key), frames, undefined, bakeCap(keyed.length, firstBlend));
 
     const liveKeys = new Set<string>();
-    const liveCanvases = new Set<OffscreenCanvas>();
+    const liveCanvases = new Set<object>();
+    const kept = new Map<string, [object, RunTex]>(); // textures whose canvas was dropped, by the run they show
+    for (const [k, rt] of st.textures) if (!(k instanceof OffscreenCanvas)) kept.set(rt.key, [k, rt]);
     const next: LayerRun[] = [];
     for (let i = 0; i < keyed.length; i++) {
       const { run, key } = keyed[i];
@@ -549,6 +562,8 @@ export class Compositor {
         next.push({ run, key, hash, bounds: prev ? prev.bounds : runBounds(run, p.width, p.height) });
         continue;
       }
+      const keep = prev ? kept.get(key) : undefined;
+      if (keep) { liveCanvases.add(keep[0]); next.push({ run, key, hash, bounds: prev!.bounds }); continue; }
       // Live run: an append-only change draws and uploads just the new ops.
       const e = st.raster.entryFor(run, assets);
       liveKeys.add(key);
@@ -580,6 +595,7 @@ export class Compositor {
     st.items = items;
     st.frames = frames;
     st.slim = false;
+    st.missing = keyed.some((r) => r.run.ops.some((o) => o.kind === 'fill' && !assets.get(o.mask)));
     st.raster.prune(liveKeys);
     for (const [canvas, rt] of st.textures) if (!liveCanvases.has(canvas)) { this.freeTexture(rt.tex); st.textures.delete(canvas); }
   }

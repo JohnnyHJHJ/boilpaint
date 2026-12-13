@@ -137,29 +137,56 @@ export function pathOffset(path: StickerPath, step: number): [number, number] {
 }
 
 // Moved pieces, cached per piece list and offset, so a sticker on the same step is the same objects every time.
-// Drawing pieces only get a `shift` (the renderer moves them on the graphics chip, so their strokes aren't redrawn);
-// pictures get a moved transform (their texture is per picture, so that costs nothing).
+// Drawing pieces only get a `shift` when the sticker starts wholly on the canvas: the renderer then moves their strokes
+// on the graphics chip, as drawn, so a new step costs no redraw. A sticker that starts (partly) off the canvas would
+// lose what lay outside it, so its pieces get moved copies of their strokes instead. Pictures always get a moved
+// transform (their texture is per picture, so that costs nothing).
 const movedParts = new WeakMap<Layer[], Map<string, Layer[]>>();
+const movedItems = new WeakMap<Item[], Map<string, Item[]>>();
+const baked = new WeakMap<Layer, Layer>();
 const shift = (m: Mat2D, dx: number, dy: number): Mat2D => [m[0], m[1], m[2], m[3], m[4] + dx, m[5] + dy];
-function moveParts(parts: Layer[], dx: number, dy: number): Layer[] {
-  const key = `${dx},${dy}`;
-  let m = movedParts.get(parts);
-  if (!m) { m = new Map(); movedParts.set(parts, m); }
+function cached<K extends object, V>(map: WeakMap<K, Map<string, V>>, k: K, key: string, make: () => V): V {
+  let m = map.get(k);
+  if (!m) { m = new Map(); map.set(k, m); }
   let hit = m.get(key);
-  if (!hit) {
-    hit = parts.map((l): Layer => (l.kind === 'image' ? { ...l, transform: shift(l.transform, dx, dy) } : l.kind === 'drawing' ? { ...l, shift: [dx, dy] } : l));
-    m.set(key, hit);
-  }
+  if (hit === undefined) { hit = make(); m.set(key, hit); }
   return hit;
 }
+const moveItems = (items: Item[], dx: number, dy: number): Item[] =>
+  cached(movedItems, items, `${dx},${dy}`, () => items.map((it) => ({ ...it, transform: shift(it.transform, dx, dy) })));
+function moveParts(parts: Layer[], dx: number, dy: number, onGpu: boolean): Layer[] {
+  return cached(movedParts, parts, `${dx},${dy},${onGpu ? 1 : 0}`, () => parts.map((l): Layer => {
+    if (l.kind === 'image') return { ...l, transform: shift(l.transform, dx, dy) };
+    if (l.kind !== 'drawing') return l;
+    if (onGpu) return { ...l, shift: [dx, dy] };
+    return { ...l, items: moveItems(l.items, dx, dy), ...(l.frames ? { frames: l.frames.map((f) => moveItems(f, dx, dy)) } : {}) };
+  }));
+}
 
-/** A drawing layer with its render-only shift put into its items (for painting it on the CPU or keeping it). */
+/** Room left around a sticker for its boil to wobble into (more than any boil reaches). */
+const BOIL_ROOM = 96;
+/** Whether sticker l, where it starts, lies on the canvas with room for its boil around it. Pure. */
+function startsOnCanvas(p: Project, l: StickerLayer): boolean {
+  const t = l.transform;
+  const xs: number[] = [], ys: number[] = [];
+  for (const [x, y] of [[0, 0], [l.w, 0], [0, l.h], [l.w, l.h]]) { xs.push(t[0] * x + t[2] * y + t[4]); ys.push(t[1] * x + t[3] * y + t[5]); }
+  return Math.min(...xs) >= BOIL_ROOM && Math.min(...ys) >= BOIL_ROOM && Math.max(...xs) <= p.width - BOIL_ROOM && Math.max(...ys) <= p.height - BOIL_ROOM;
+}
+
+/** A drawing layer with its render-only shift put into its items (for painting it on the CPU or keeping it). The same
+ * layer gives the same result each time, so its moved strokes are shared. */
 export function bakeShift<T extends Layer>(l: T): T {
   if (l.kind !== 'drawing' || !l.shift) return l;
-  const [dx, dy] = l.shift;
-  const move = (items: Item[]) => items.map((it) => ({ ...it, transform: shift(it.transform, dx, dy) }));
-  const { shift: _s, ...rest } = l;
-  return { ...rest, items: move(l.items), ...(l.frames ? { frames: l.frames.map(move) } : {}) } as T;
+  const d: DrawingLayer = l;
+  let hit = baked.get(d);
+  if (!hit) {
+    const [dx, dy] = d.shift!;
+    const { shift: _s, ...rest } = d;
+    const out: DrawingLayer = { ...rest, items: moveItems(d.items, dx, dy), ...(d.frames ? { frames: d.frames.map((f) => moveItems(f, dx, dy)) } : {}) };
+    baked.set(d, out);
+    hit = out;
+  }
+  return hit as unknown as T;
 }
 
 /** The plain layers a sticker shows `t` seconds in (none before its start drawing). */
@@ -169,7 +196,9 @@ function stickerAt(p: Project, l: StickerLayer, t: number): Layer[] {
   const parts = partsAt(l)[stickerFrame(l, m.local)];
   if (!l.path) return parts;
   const [dx, dy] = pathOffset(l.path, m.step);
-  return dx || dy ? moveParts(parts, Math.round(dx * 100) / 100, Math.round(dy * 100) / 100) : parts;
+  // Whole pixels: a part-pixel move would blur the strokes a little differently on each step.
+  const x = Math.round(dx), y = Math.round(dy);
+  return x || y ? moveParts(parts, x, y, startsOnCanvas(p, l)) : parts;
 }
 
 /** The project as the renderer sees it `t` seconds in: every sticker layer becomes its own plain layers. */

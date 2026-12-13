@@ -93,11 +93,29 @@ test('in ping pong a sticker goes back along its path as the drawings play backw
 
 import { bakeShift } from '../../src/model/sticker';
 test('a moved sticker piece keeps its strokes (moved on the graphics chip); bakeShift moves them for CPU painting', () => {
-  const p = scene({ path: { pts: [0, 0, 50, 0], frames: 2 } });
+  const p = scene({ transform: [1, 0, 0, 1, 150, 150], path: { pts: [0, 0, 50, 0], frames: 2 } });
   const still = at(p, 0)[0] as DrawingLayer, moved = at(p, 1)[0] as DrawingLayer;
   expect(moved.items).toBe(still.items); // same strokes: no redraw
   expect(moved.shift).toEqual([50, 0]);
   const baked = bakeShift(moved);
   expect(baked.shift).toBeUndefined();
   expect(baked.items[0].transform[4]).toBeCloseTo(still.items[0].transform[4] + 50);
+});
+
+test('a sticker that starts off the canvas moves its strokes themselves (a moved texture would lose the part outside)', () => {
+  const p = scene({ transform: [1, 0, 0, 1, -80, 150], path: { pts: [0, 0, 300, 0], frames: 2 } });
+  const moved = at(p, 1)[0] as DrawingLayer, still = at(p, 0)[0] as DrawingLayer;
+  expect(moved.shift).toBeUndefined();
+  expect(moved.items[0].transform[4]).toBeCloseTo(still.items[0].transform[4] + 300);
+  expect(at(p, 1)[0]).toBe(moved); // the same step gives the same objects (nothing is rebuilt)
+});
+
+test('bakeShift gives the same moved copy every time', () => {
+  const moved = at(scene({ transform: [1, 0, 0, 1, 150, 150], path: { pts: [0, 0, 50, 0], frames: 2 } }), 1)[0] as DrawingLayer;
+  expect(bakeShift(moved)).toBe(bakeShift(moved));
+});
+
+test('path steps are whole pixels', () => {
+  const l = at(scene({ transform: [1, 0, 0, 1, 150, 150], path: { pts: [0, 0, 33.3, 10.7], frames: 4 } }), 1)[0] as DrawingLayer;
+  expect(l.shift!.every((v) => Number.isInteger(v))).toBe(true);
 });
