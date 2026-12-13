@@ -1,5 +1,6 @@
 import { mul } from './geometry';
-import type { AnimFps, DrawingLayer, ImageLayer, Item, Layer, Project, StickerLayer, StickerPart } from './types';
+import type { AnimFps, DrawingLayer, ImageLayer, Item, Layer, Mat2D, Project, StickerLayer, StickerPart, StickerPath } from './types';
+import { animFrameAt, animHold, animSteps } from './anim';
 import { referencedAssets } from './assets';
 
 /** A sticker in the library: a drawing's visible strokes and pictures (no paper), with its frames and speed. */
@@ -101,16 +102,86 @@ function partsAt(l: StickerLayer): Layer[][] {
   return hit;
 }
 
+/**
+ * Where a sticker is in the drawing's animation `t` seconds in: hidden before its start drawing; otherwise its own
+ * clock (seconds since it appeared in this pass) and how many drawings it has been on (its step along a path).
+ */
+function moment(p: Project, l: StickerLayer, t: number): { show: boolean; local: number; step: number } {
+  const a = p.anim, n = a ? Math.max(1, a.count) : 1;
+  if ((!l.start && !l.path) || !a || n <= 1) return { show: true, local: t, step: 0 };
+  const hold = animHold(a), v = Math.floor(t * 24 + 1e-6);
+  const start = Math.min(l.start ?? 0, n - 1);
+  if (animFrameAt(v, a) < start) return { show: false, local: 0, step: 0 };
+  const k = Math.max(0, (Math.floor(v / hold) % animSteps(a)) - start);
+  return { show: true, local: (k * hold + (v % hold)) / 24, step: k };
+}
+
+/** How far a sticker on `path` has moved `step` drawings in: evenly along the line by length, then it stays at the end. */
+export function pathOffset(path: StickerPath, step: number): [number, number] {
+  const q = path.pts, n = q.length / 2;
+  if (n < 2) return [0, 0];
+  let total = 0;
+  for (let i = 1; i < n; i++) total += Math.hypot(q[2 * i] - q[2 * i - 2], q[2 * i + 1] - q[2 * i - 1]);
+  let want = Math.min(1, Math.max(0, step / Math.max(1, path.frames - 1))) * total;
+  for (let i = 1; i < n; i++) {
+    const seg = Math.hypot(q[2 * i] - q[2 * i - 2], q[2 * i + 1] - q[2 * i - 1]);
+    if (want <= seg || i === n - 1) {
+      const k = seg > 0 ? Math.min(1, want / seg) : 0;
+      return [q[2 * i - 2] + (q[2 * i] - q[2 * i - 2]) * k - q[0], q[2 * i - 1] + (q[2 * i + 1] - q[2 * i - 1]) * k - q[1]];
+    }
+    want -= seg;
+  }
+  return [0, 0];
+}
+
+// Moved copies, cached by what they were made from, so a sticker on the same step is the same objects every time.
+const movedItems = new WeakMap<Item[], Map<string, Item[]>>();
+const movedFrames = new WeakMap<Item[][], Map<string, Item[][]>>();
+const movedParts = new WeakMap<Layer[], Map<string, Layer[]>>();
+const shift = (m: Mat2D, dx: number, dy: number): Mat2D => [m[0], m[1], m[2], m[3], m[4] + dx, m[5] + dy];
+function cached<K extends object, V>(map: WeakMap<K, Map<string, V>>, k: K, key: string, make: () => V): V {
+  let m = map.get(k);
+  if (!m) { m = new Map(); map.set(k, m); }
+  let v = m.get(key);
+  if (!v) { v = make(); m.set(key, v); }
+  return v;
+}
+function moveParts(parts: Layer[], dx: number, dy: number): Layer[] {
+  const key = `${dx},${dy}`;
+  const items = (list: Item[]) => cached(movedItems, list, key, () => list.map((it) => ({ ...it, transform: shift(it.transform, dx, dy) })));
+  return cached(movedParts, parts, key, () => parts.map((l): Layer => {
+    if (l.kind === 'image') return { ...l, transform: shift(l.transform, dx, dy) };
+    if (l.kind !== 'drawing') return l;
+    if (!l.frames) return { ...l, items: items(l.items) };
+    const frames = cached(movedFrames, l.frames, key, () => l.frames!.map(items));
+    return { ...l, frames, items: items(l.items) };
+  }));
+}
+
+/** The plain layers a sticker shows `t` seconds in (none before its start drawing). */
+function stickerAt(p: Project, l: StickerLayer, t: number): Layer[] {
+  const m = moment(p, l, t);
+  if (!m.show) return [];
+  const parts = partsAt(l)[stickerFrame(l, m.local)];
+  if (!l.path) return parts;
+  const [dx, dy] = pathOffset(l.path, m.step);
+  return dx || dy ? moveParts(parts, Math.round(dx * 100) / 100, Math.round(dy * 100) / 100) : parts;
+}
+
 /** The project as the renderer sees it `t` seconds in: every sticker layer becomes its own plain layers. */
 export function expandStickers(p: Project, t: number): Project {
   if (!p.layers.some((l) => l.kind === 'sticker')) return p;
-  return { ...p, layers: p.layers.flatMap((l) => (l.kind === 'sticker' ? partsAt(l)[stickerFrame(l, t)] : [l])) };
+  return { ...p, layers: p.layers.flatMap((l) => (l.kind === 'sticker' ? stickerAt(p, l, t) : [l])) };
 }
 
-/** Which frame each animated sticker shows `t` seconds in ('' when none animates). Pure. */
+/** What each changing sticker shows `t` seconds in (its frame, path step, or hidden; '' when none changes). Pure. */
 export function stickerKeyAt(p: Project, t: number): string {
   let k = '';
-  for (const l of p.layers) if (l.kind === 'sticker' && l.count > 1) k += `${stickerFrame(l, t)},`;
+  for (const l of p.layers) {
+    if (l.kind !== 'sticker' || (l.count <= 1 && !l.start && !l.path)) continue;
+    const m = moment(p, l, t);
+    k += !m.show ? 'h,' : l.path ? `${stickerFrame(l, m.local)}.${m.step},` : `${stickerFrame(l, m.local)},`;
+  }
   return k;
 }
 
@@ -145,4 +216,15 @@ export function updatePlaced(p: Project, library: Map<string, Sticker>): Project
     return refreshSticker(l, s);
   });
   return changed ? { ...p, layers } : p;
+}
+
+/** A drawn line made lighter for a sticker path: points at least 4 px apart, both ends kept, at most 1000 points. */
+export function thinPath(pts: number[]): number[] {
+  const out = [pts[0], pts[1]];
+  const step = Math.max(4, Math.ceil(pts.length / 2 / 1000));
+  for (let i = 2; i < pts.length - 2; i += 2) {
+    if (Math.hypot(pts[i] - out[out.length - 2], pts[i + 1] - out[out.length - 1]) >= step) out.push(pts[i], pts[i + 1]);
+  }
+  out.push(pts[pts.length - 2], pts[pts.length - 1]);
+  return out;
 }

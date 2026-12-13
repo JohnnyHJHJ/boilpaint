@@ -51,7 +51,10 @@ export type StickerPart = DrawingLayer | ImageLayer;
  * A placed sticker: a copy of a library sticker's layers, moved by `transform` (sticker px -> canvas px). It shows on
  * every frame and loops its own `count` frames at its own `fps`. `rev` is the library version it was copied from.
  */
-export interface StickerLayer { kind: 'sticker'; id: string; name: string; visible: boolean; opacity: number; stickerId: string; rev: number; w: number; h: number; fps: AnimFps; count: number; layers: StickerPart[]; transform: Mat2D }
+/** A line a placed sticker travels along (canvas px, x,y pairs), one step per drawing over `frames` drawings. */
+export interface StickerPath { pts: number[]; frames: number }
+/** start: the drawing it appears on (hidden before; its own animation starts there). path: it moves along a line from where it was placed. */
+export interface StickerLayer { kind: 'sticker'; id: string; name: string; visible: boolean; opacity: number; stickerId: string; rev: number; w: number; h: number; fps: AnimFps; count: number; layers: StickerPart[]; transform: Mat2D; start?: number; path?: StickerPath }
 export type Layer = DrawingLayer | ImageLayer | VideoLayer | StickerLayer;
 /** Drawings per second; each divides 24 so every drawing holds a whole number of video frames. */
 export type AnimFps = 2 | 3 | 4 | 6 | 8 | 12 | 24;
